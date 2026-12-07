@@ -763,6 +763,11 @@
 
       tbody.innerHTML = logs.map(item => {
         const timeDisplay = item.timestampFormatted || (new Date(item.timestamp).toLocaleString('es-VE', { timeZone: 'America/Caracas' }));
+        const telegramBadge = item.telegramSent === true
+          ? `<div class="text-[11px] text-sky-400/80 mt-0.5 font-mono">✓ Notificado en Telegram</div>`
+          : (item.telegramSent === false
+              ? `<div class="text-[11px] text-amber-400 mt-0.5 font-mono">⚠ Telegram pendiente/error: ${item.telegramError || 'Reintentando...'}</div>`
+              : '');
 
         if (item.type === 'OUTAGE_START') {
           return `
@@ -778,6 +783,7 @@
               </td>
               <td class="py-3 px-4 text-slate-300">
                 ${item.message || 'Sin señal de latido del ESP32'}
+                ${telegramBadge}
               </td>
               <td class="py-3 px-4 text-right whitespace-nowrap">
                 <span class="text-rose-400 font-mono font-semibold">APAGÓN</span>
@@ -798,6 +804,7 @@
               </td>
               <td class="py-3 px-4 text-emerald-400 font-medium">
                 Duración del corte: <span class="font-mono font-bold">${item.durationFormatted || 'N/A'}</span>
+                ${telegramBadge}
               </td>
               <td class="py-3 px-4 text-right whitespace-nowrap">
                 <span class="text-emerald-400 font-mono font-semibold">NORMAL</span>

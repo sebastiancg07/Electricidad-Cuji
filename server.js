@@ -131,7 +131,9 @@ let state = {
   pingsToday: 0,
   outagesToday: 0,
   totalDowntimeSecondsToday: 0,
-  historyLogs: []
+  historyLogs: [],
+  lastTelegramStatus: null,
+  pendingTelegramQueue: []
 };
 
 // Cargar estado persistente de state.json si existe
@@ -151,6 +153,8 @@ function loadPersistedState() {
         outagesToday: isSameDay ? (saved.outagesToday || 0) : 0,
         totalDowntimeSecondsToday: isSameDay ? (saved.totalDowntimeSecondsToday || 0) : 0,
         historyLogs: Array.isArray(saved.historyLogs) ? saved.historyLogs : [],
+        lastTelegramStatus: saved.lastTelegramStatus || null,
+        pendingTelegramQueue: Array.isArray(saved.pendingTelegramQueue) ? saved.pendingTelegramQueue : [],
         // Si el estado previo en disco era DOWN, preservamos el outageStartTime real
         outageStartTime: hadPreviousOutage ? saved.outageStartTime : null,
         wasDownBeforeRestart: hadPreviousOutage,
@@ -193,52 +197,246 @@ app.use(express.static(path.join(__dirname, 'public'), {
   }
 }));
 
-// Enviar notificación a Telegram vía Bot API
-async function sendTelegramMessage(htmlContent) {
+// Utilidad de espera para backoff de reintentos
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// Actualizar estado de envío de Telegram en un evento del historial
+function updateHistoryTelegramStatus(eventId, telegramSent, telegramError = null) {
+  if (!eventId) return;
+  const entry = state.historyLogs.find(item => item.id === eventId);
+  if (entry) {
+    entry.telegramSent = telegramSent;
+    if (telegramError) {
+      entry.telegramError = telegramError;
+    } else {
+      delete entry.telegramError;
+    }
+    persistState();
+  }
+}
+
+// Enviar notificación a Telegram vía Bot API con timeout y reintentos automáticos
+async function sendTelegramMessage(htmlContent, options = {}) {
+  const {
+    maxRetries = 5,
+    baseDelayMs = 2000,
+    timeoutMs = 15000
+  } = options;
+
   if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
-    console.warn('⚠️ Telegram no configurado (TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID ausentes)');
-    return { success: false, error: 'Credenciales de Telegram no configuradas' };
+    const errMsg = 'Credenciales de Telegram no configuradas';
+    console.warn(`⚠️ Telegram no configurado (TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID ausentes)`);
+    state.lastTelegramStatus = {
+      success: false,
+      timestamp: Date.now(),
+      timestampFormatted: formatDateTime(Date.now()),
+      attempts: 0,
+      error: errMsg
+    };
+    persistState();
+    return { success: false, retryable: false, attempts: 0, error: errMsg };
   }
 
   const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: TELEGRAM_CHAT_ID,
-        text: htmlContent,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true
-      })
-    });
+  let lastError = 'Error desconocido';
 
-    const data = await response.json();
-    if (!data.ok) {
-      console.error('❌ Error de Telegram Bot API:', data.description);
-      return { success: false, error: data.description };
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: TELEGRAM_CHAT_ID,
+          text: htmlContent,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true
+        }),
+        signal: controller.signal
+      });
+
+      clearTimeout(timer);
+
+      const rawText = await response.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+
+      if (response.ok && data && data.ok) {
+        const now = Date.now();
+        state.lastTelegramStatus = {
+          success: true,
+          timestamp: now,
+          timestampFormatted: formatDateTime(now),
+          attempts: attempt,
+          error: null
+        };
+        persistState();
+        console.log(`✅ [TELEGRAM] Mensaje enviado con éxito (intento ${attempt}/${maxRetries})`);
+        return { success: true, attempts: attempt };
+      }
+
+      const apiDesc = (data && data.description) ? data.description : `HTTP ${response.status}: ${rawText.slice(0, 120)}`;
+      lastError = apiDesc;
+
+      // Rate limit de Telegram (429): respetar retry_after
+      if (response.status === 429) {
+        const retryAfterSec = (data && data.parameters && data.parameters.retry_after) ? data.parameters.retry_after : 5;
+        console.warn(`⏳ [TELEGRAM] Rate limit 429 (intento ${attempt}/${maxRetries}). Esperando ${retryAfterSec + 1}s...`);
+        if (attempt < maxRetries) {
+          await sleep((retryAfterSec + 1) * 1000);
+          continue;
+        }
+        break;
+      }
+
+      // Errores permanentes de cliente (400, 401, 403, 404): no reintentar
+      if (response.status >= 400 && response.status < 500) {
+        console.error(`❌ [TELEGRAM] Error permanente (${response.status}): ${apiDesc}`);
+        const now = Date.now();
+        state.lastTelegramStatus = {
+          success: false,
+          timestamp: now,
+          timestampFormatted: formatDateTime(now),
+          attempts: attempt,
+          error: apiDesc
+        };
+        persistState();
+        return { success: false, retryable: false, attempts: attempt, error: apiDesc };
+      }
+
+      // Errores 5xx o respuesta inválida: reintentar con backoff
+      console.warn(`⚠️ [TELEGRAM] Error temporal (intento ${attempt}/${maxRetries}): ${apiDesc}`);
+    } catch (error) {
+      clearTimeout(timer);
+      lastError = error.name === 'AbortError'
+        ? `Timeout tras ${Math.round(timeoutMs / 1000)}s conectando con api.telegram.org`
+        : `${error.message}${error.cause && error.cause.code ? ` (${error.cause.code})` : ''}`;
+      console.warn(`⚠️ [TELEGRAM] Error de red (intento ${attempt}/${maxRetries}): ${lastError}`);
     }
-    return { success: true };
-  } catch (error) {
-    console.error('❌ Error de red con Telegram:', error.message);
-    return { success: false, error: error.message };
+
+    if (attempt < maxRetries) {
+      const delayMs = Math.min(30000, baseDelayMs * Math.pow(2, attempt - 1));
+      await sleep(delayMs);
+    }
+  }
+
+  const now = Date.now();
+  state.lastTelegramStatus = {
+    success: false,
+    timestamp: now,
+    timestampFormatted: formatDateTime(now),
+    attempts: maxRetries,
+    error: lastError
+  };
+  persistState();
+  console.error(`❌ [TELEGRAM] Falló tras ${maxRetries} intentos: ${lastError}`);
+  return { success: false, retryable: true, attempts: maxRetries, error: lastError };
+}
+
+// Entrega confiable con cola de respaldo en segundo plano si Telegram falla temporalmente
+async function deliverTelegramAlert(htmlContent, historyEventId = null) {
+  const result = await sendTelegramMessage(htmlContent, { maxRetries: 5, baseDelayMs: 2000, timeoutMs: 15000 });
+
+  if (result.success) {
+    updateHistoryTelegramStatus(historyEventId, true);
+    return result;
+  }
+
+  updateHistoryTelegramStatus(historyEventId, false, result.error);
+
+  if (result.retryable) {
+    const queueItem = {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      htmlContent,
+      historyEventId,
+      createdAt: Date.now(),
+      retryCount: 0,
+      nextRetryAt: Date.now() + 60000
+    };
+    state.pendingTelegramQueue.push(queueItem);
+    if (state.pendingTelegramQueue.length > 20) {
+      state.pendingTelegramQueue = state.pendingTelegramQueue.slice(-20);
+    }
+    persistState();
+    console.warn(`🔁 [TELEGRAM QUEUE] Mensaje encolado para reintento automático en 60s (en cola: ${state.pendingTelegramQueue.length})`);
+  }
+
+  return result;
+}
+
+// Procesar cola de mensajes de Telegram pendientes cada 60 segundos
+let isProcessingTelegramQueue = false;
+async function processPendingTelegramQueue() {
+  if (isProcessingTelegramQueue || state.pendingTelegramQueue.length === 0) return;
+  isProcessingTelegramQueue = true;
+
+  try {
+    const now = Date.now();
+    const MAX_QUEUE_AGE_MS = 12 * 60 * 60 * 1000; // 12 horas
+    const MAX_QUEUE_RETRIES = 30;
+    const remaining = [];
+
+    for (const item of state.pendingTelegramQueue) {
+      if (now - item.createdAt > MAX_QUEUE_AGE_MS || item.retryCount >= MAX_QUEUE_RETRIES) {
+        console.error(`🗑️ [TELEGRAM QUEUE] Mensaje descartado tras ${item.retryCount} reintentos en cola.`);
+        updateHistoryTelegramStatus(item.historyEventId, false, 'Expiró tras múltiples reintentos');
+        continue;
+      }
+
+      if (now < item.nextRetryAt) {
+        remaining.push(item);
+        continue;
+      }
+
+      console.log(`🔁 [TELEGRAM QUEUE] Reintentando mensaje pendiente (ciclo ${item.retryCount + 1}/${MAX_QUEUE_RETRIES})...`);
+      const res = await sendTelegramMessage(item.htmlContent, { maxRetries: 2, baseDelayMs: 2000, timeoutMs: 15000 });
+
+      if (res.success) {
+        updateHistoryTelegramStatus(item.historyEventId, true);
+      } else if (res.retryable) {
+        item.retryCount += 1;
+        const backoffMs = Math.min(5 * 60 * 1000, 60000 * item.retryCount);
+        item.nextRetryAt = Date.now() + backoffMs;
+        updateHistoryTelegramStatus(item.historyEventId, false, res.error);
+        remaining.push(item);
+      } else {
+        updateHistoryTelegramStatus(item.historyEventId, false, res.error);
+      }
+    }
+
+    state.pendingTelegramQueue = remaining;
+    persistState();
+  } finally {
+    isProcessingTelegramQueue = false;
   }
 }
+
+setInterval(processPendingTelegramQueue, 60000);
 
 // Agregar evento al historial (mantener máximo 50 eventos)
 function addHistoryEvent(event) {
   const now = Date.now();
-  state.historyLogs.unshift({
-    id: now.toString(36) + Math.random().toString(36).substr(2, 5),
+  const entry = {
+    id: now.toString(36) + Math.random().toString(36).slice(2, 7),
     timestamp: now,
     timestampFormatted: formatDateTime(now),
     ...event
-  });
+  };
+  state.historyLogs.unshift(entry);
 
   if (state.historyLogs.length > 50) {
     state.historyLogs = state.historyLogs.slice(0, 50);
   }
   persistState();
+  return entry;
 }
 
 // Reiniciar contadores diarios si cambió de fecha en Venezuela
@@ -282,7 +480,7 @@ setInterval(async () => {
         state.lastPingTime = state.outageStartTime;
       }
 
-      addHistoryEvent({
+      const outageEvent = addHistoryEvent({
         type: 'OUTAGE_START',
         message: wasAlreadyDown 
           ? `Corte de CORPOELEC activo confirmado tras reinicio del servidor` 
@@ -304,7 +502,7 @@ setInterval(async () => {
 ⚡ <b>Alimentación:</b> Red CORPOELEC sin energía
 ━━━━━━━━━━━━━━━━━━━━━━━━
 <i>El servidor se ha iniciado y confirmó que el ESP32 está apagado.</i>`;
-        await sendTelegramMessage(alertMessage);
+        deliverTelegramAlert(alertMessage, outageEvent.id).catch(console.error);
       }
     }
     return;
@@ -323,7 +521,7 @@ setInterval(async () => {
 
       console.log(`🚨 [WATCHDOG] CORTE DETECTADO: ${elapsedSeconds}s sin pings del ESP32.`);
 
-      addHistoryEvent({
+      const outageEvent = addHistoryEvent({
         type: 'OUTAGE_START',
         message: 'Corte de CORPOELEC detectado (ESP32 sin energía eléctrica)',
         elapsedSeconds
@@ -340,7 +538,7 @@ setInterval(async () => {
 <i>El ESP32 no está recibiendo corriente por parte de CORPOELEC.</i>`;
 
       persistState();
-      await sendTelegramMessage(alertMessage);
+      deliverTelegramAlert(alertMessage, outageEvent.id).catch(console.error);
     }
   }
 }, 5000);
@@ -382,6 +580,52 @@ app.get('/api/ping', async (req, res) => {
 
   // CASO A: El servidor arrancó y estaba en WAITING_ESP32
   if (previousStatus === 'WAITING_ESP32') {
+    const wasDownBefore = state.wasDownBeforeRestart && state.outageStartTime;
+
+    if (wasDownBefore) {
+      const outageStart = state.outageStartTime;
+      const durationSeconds = Math.max(0, Math.floor((now - outageStart) / 1000));
+      const durationFormatted = formatDuration(durationSeconds);
+      state.totalDowntimeSecondsToday += durationSeconds;
+
+      state.status = 'UP';
+      state.stateStartTime = now;
+      state.lastPingTime = now;
+      state.outageStartTime = null;
+      state.wasDownBeforeRestart = false;
+      state.pingsToday++;
+
+      console.log(`⚡ [RESTABLECIDO TRAS REINICIO] Energía recuperada tras ${durationFormatted}.`);
+      const restoredEvent = addHistoryEvent({
+        type: 'POWER_RESTORED',
+        message: `Energía de CORPOELEC restablecida tras ${durationFormatted}`,
+        outageStartTime: outageStart,
+        restoredTime: now,
+        durationSeconds,
+        durationFormatted
+      });
+
+      const restoredMessage =
+`⚡ <b>¡ENERGÍA ELÉCTRICA RESTABLECIDA!</b> ⚡
+━━━━━━━━━━━━━━━━━━━━━━━━
+✅ <b>Estado:</b> SERVICIO DE CORPOELEC ACTIVO
+⏳ <b>Duración del apagón:</b> ${durationFormatted}
+📅 <b>Hora de retorno:</b> ${formatDateTime(now)}
+📊 <b>Cortes registrados hoy:</b> ${state.outagesToday}
+━━━━━━━━━━━━━━━━━━━━━━━━
+<i>El suministro de CORPOELEC ha retornado y el ESP32 reanudó su transmisión.</i>`;
+
+      deliverTelegramAlert(restoredMessage, restoredEvent.id).catch(console.error);
+      persistState();
+
+      return res.status(200).json({
+        status: 'ok',
+        systemStatus: state.status,
+        timestamp: now,
+        elapsedSinceLast: 0
+      });
+    }
+
     state.status = 'UP';
     state.stateStartTime = now;
     state.lastPingTime = now;
@@ -417,7 +661,7 @@ app.get('/api/ping', async (req, res) => {
 
     console.log(`⚡ [RESTABLECIDO] Energía de CORPOELEC recuperada tras ${durationFormatted}.`);
 
-    addHistoryEvent({
+    const restoredEvent = addHistoryEvent({
       type: 'POWER_RESTORED',
       message: `Energía de CORPOELEC restablecida tras ${durationFormatted}`,
       outageStartTime: outageStart,
@@ -439,7 +683,7 @@ app.get('/api/ping', async (req, res) => {
 ━━━━━━━━━━━━━━━━━━━━━━━━
 <i>El suministro de CORPOELEC ha retornado y el ESP32 reanudó su transmisión.</i>`;
 
-    sendTelegramMessage(restoredMessage).catch(console.error);
+    deliverTelegramAlert(restoredMessage, restoredEvent.id).catch(console.error);
   }
 
   // Actualizar métricas generales
@@ -576,6 +820,8 @@ app.get('/api/status', (req, res) => {
     currentOutageDurationFormatted: formatDuration(currentOutageDuration),
     serverTime: now,
     serverTimeFormatted: formatDateTime(now),
+    lastTelegramStatus: state.lastTelegramStatus,
+    pendingTelegramCount: state.pendingTelegramQueue.length,
     historyLogs: state.historyLogs
   });
 });
