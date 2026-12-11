@@ -1,6 +1,6 @@
 {
   "name": "esp32-power-monitor",
-  "version": "1.0.0",
+  "version": "3.0.0",
   "description": "Sistema de monitoreo de cortes eléctricos IoT con ESP32, Dead Man's Switch, Telegram y Dashboard",
   "main": "server.js",
   "scripts": {
@@ -22,6 +22,8 @@
   },
   "dependencies": {
     "dotenv": "^16.4.7",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "pg": "^8.23.1",
+    "web-push": "^4.0.0"
   }
 }

@@ -3,44 +3,46 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Electricidad Cují — Monitoreo IoT</title>
-  <meta name="description" content="Sistema de monitoreo de cortes eléctricos mediante Dead Man's Switch con ESP32 y alertas en tiempo real por Telegram.">
+  <title>Electricidad Cují — Monitor de Servicio Eléctrico en Vivo</title>
+
+  <!-- Configuración PWA Instalable -->
+  <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#0f172a">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Electricidad Cují">
+  <meta name="description" content="Estado del servicio eléctrico en El Cují en tiempo real, historial de cortes y alertas instantáneas.">
 
-  <!-- Manifest PWA -->
-  <link rel="manifest" href="/manifest.json">
-  <link rel="apple-touch-icon" href="/manifest.json">
-
-  <!-- Google Fonts: Outfit & JetBrains Mono -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Favicon SVG -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%230f172a'/><path d='M55 15 L25 55 L45 55 L35 85 L75 45 L55 45 Z' fill='%2310b981'/></svg>">
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+
   <script>
     tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
           fontFamily: {
-            sans: ['Outfit', 'sans-serif'],
+            sans: ['Inter', 'sans-serif'],
             mono: ['JetBrains Mono', 'monospace'],
           },
           colors: {
             cyber: {
-              950: '#060911',
+              950: '#0a0f1d',
               900: '#0f172a',
               800: '#1e293b',
-              700: '#334155'
             }
           },
           animation: {
-            'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-            'ping-slow': 'ping 2s cubic-bezier(0, 0, 0.2, 1) infinite',
+            'ping-slow': 'ping 2.5s cubic-bezier(0, 0, 0.2, 1) infinite',
+            'spin-slow': 'spin 8s linear infinite',
           }
         }
       }
@@ -49,87 +51,65 @@
 
   <style>
     body {
-      background: radial-gradient(circle at top, #1e293b 0%, #0a0f1d 100%);
-      min-height: 100vh;
+      background-color: #0a0f1d;
+      color: #f8fafc;
+      background-image:
+        radial-gradient(circle at 15% 50%, rgba(16, 185, 129, 0.05), transparent 25%),
+        radial-gradient(circle at 85% 30%, rgba(56, 189, 248, 0.04), transparent 25%);
     }
-    .glow-up {
-      box-shadow: 0 0 50px -5px rgba(16, 185, 129, 0.35);
-    }
-    .glow-down {
-      box-shadow: 0 0 60px -5px rgba(239, 68, 68, 0.45);
-    }
-    .glow-waiting {
-      box-shadow: 0 0 50px -5px rgba(245, 158, 11, 0.35);
-    }
-    ::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-    ::-webkit-scrollbar-track {
-      background: #0f172a;
-    }
-    ::-webkit-scrollbar-thumb {
-      background: #334155;
-      border-radius: 9999px;
-    }
+    .glow-up { box-shadow: 0 0 40px -10px rgba(16, 185, 129, 0.35); }
+    .glow-down { box-shadow: 0 0 45px -8px rgba(244, 63, 94, 0.45); }
+    .glow-waiting { box-shadow: 0 0 40px -10px rgba(245, 158, 11, 0.35); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
   </style>
 </head>
-<body class="text-slate-100 font-sans antialiased selection:bg-emerald-500 selection:text-white pb-12">
+<body class="min-h-screen antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
 
-  <!-- Banner de Desconexión / Reconexión Móvil -->
-  <div id="reconnectingBanner" class="hidden bg-amber-500/20 border-b border-amber-500/40 text-amber-300 py-2.5 px-4 text-center text-xs font-semibold backdrop-blur-md sticky top-0 z-50 flex items-center justify-center gap-2">
-    <svg class="w-4 h-4 animate-spin text-amber-400" fill="none" viewBox="0 0 24 24">
+  <!-- Banner de Reconexión -->
+  <div id="reconnectingBanner" class="hidden fixed top-0 left-0 right-0 z-50 bg-amber-500 text-slate-950 text-xs sm:text-sm font-bold py-2 px-4 text-center shadow-lg flex items-center justify-center gap-2">
+    <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
       <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
       <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
     </svg>
-    <span>Reconectando con el servidor... Verificando señal de red</span>
+    <span>Reconectando con el servidor... (Sin señal de datos)</span>
   </div>
 
-  <!-- Contenedor Principal -->
-  <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8">
-    
-    <!-- Encabezado / Barra Superior -->
-    <header class="flex flex-col sm:flex-row items-center justify-between gap-4 pb-6 border-b border-slate-800/80">
+  <!-- Toast de Notificaciones -->
+  <div id="toastNotification" class="fixed top-5 right-5 z-50 transform transition-all duration-300 translate-y-[-150%] opacity-0 pointer-events-none max-w-sm w-full bg-slate-800 border rounded-xl shadow-2xl p-4 flex items-start gap-3">
+    <div id="toastIcon" class="mt-0.5"></div>
+    <div class="flex-1 text-sm">
+      <p id="toastTitle" class="font-semibold text-white"></p>
+      <p id="toastMessage" class="text-xs text-slate-300 mt-0.5"></p>
+    </div>
+  </div>
+
+  <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-9">
+
+    <!-- CABECERA PÚBLICA LIMPIA -->
+    <header class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-6 border-b border-slate-800/80">
       <div class="flex items-center gap-3">
-        <div class="w-11 h-11 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/20 ring-1 ring-emerald-400/30">
+        <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-500/20 border border-emerald-400/20">
           <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"/>
           </svg>
         </div>
         <div>
           <div class="flex items-center gap-2">
-            <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-white">Electricidad Cují</h1>
-            <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-emerald-400 border border-slate-700/60 font-mono">v2.1</span>
+            <h1 id="siteTitleEl" class="text-xl sm:text-2xl font-bold tracking-tight text-white">Electricidad Cují</h1>
+            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-emerald-400 border border-slate-700/60 font-mono">v3.0</span>
           </div>
-          <p class="text-xs sm:text-sm text-slate-400">Monitoreo CORPOELEC • Dead Man's Switch ESP32</p>
+          <p class="text-xs sm:text-sm text-slate-400">Monitoreo en vivo • <span id="sectorNameEl">El Cují</span> (CORPOELEC)</p>
         </div>
       </div>
 
-      <!-- Acciones de Cabecera -->
-      <div class="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
-        <!-- Indicador de conexión -->
+      <div class="flex items-center gap-2.5 w-full sm:w-auto justify-end">
         <div id="connectionStatusBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700/50 text-xs text-slate-300">
           <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span id="connectionStatusText">Sincronizado</span>
+          <span>Sincronizado</span>
         </div>
 
-        <!-- Botón Ajustar Hora de Corte Manual -->
-        <button id="btnOpenAdjustModal" onclick="openAdjustModal()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-medium transition-all active:scale-95">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
-          </svg>
-          <span>Ajustar Hora Corte</span>
-        </button>
-
-        <!-- Botón Probar Telegram -->
-        <button id="btnOpenTestModal" onclick="openTestModal()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-400 border border-sky-500/30 text-xs font-medium transition-all active:scale-95">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
-          </svg>
-          <span>Probar Telegram</span>
-        </button>
-
-        <!-- Botón Refrescar Manual -->
         <button onclick="fetchStatus(true)" title="Refrescar estado" class="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/50 text-slate-300 transition-all active:rotate-180">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -138,138 +118,56 @@
       </div>
     </header>
 
-    <!-- Toast de Notificaciones -->
-    <div id="toastNotification" class="fixed top-5 right-5 z-50 transform transition-all duration-300 translate-y-[-150%] opacity-0 pointer-events-none max-w-sm w-full bg-slate-800 border rounded-xl shadow-2xl p-4 flex items-start gap-3">
-      <div id="toastIcon" class="mt-0.5"></div>
-      <div class="flex-1 text-sm">
-        <p id="toastTitle" class="font-semibold text-white"></p>
-        <p id="toastMessage" class="text-xs text-slate-300 mt-0.5"></p>
-      </div>
-    </div>
-
-    <!-- Modal 1: Ajustar Hora de Corte Manual -->
-    <div id="adjustModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm hidden">
-      <div class="bg-slate-900 border border-slate-700/80 rounded-2xl max-w-md w-full p-6 shadow-2xl">
-        <div class="flex items-center gap-3 mb-4">
-          <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
-            </svg>
-          </div>
-          <div>
-            <h3 class="font-bold text-lg text-white">Ajustar Hora de Inicio del Corte</h3>
-            <p class="text-xs text-slate-400">Corrige el momento exacto en que se fue la luz</p>
-          </div>
-        </div>
-
-        <div class="space-y-3.5 mb-5">
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1 font-mono">Hora exacta del corte:</label>
-            <input type="text" id="adjustTimeInput" placeholder="Ej: 06:57 AM o 14:30" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-amber-500 font-mono transition-colors">
-            <p class="text-[11px] text-slate-400 mt-1">Puedes escribir ej: <strong>06:57 AM</strong> o <strong>18:30</strong> (Hora de Venezuela).</p>
-          </div>
-
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1 font-mono">Clave Secreta (PING_SECRET_KEY):</label>
-            <input type="password" id="adjustKeyInput" placeholder="Ingresa tu clave secreta" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-amber-500 font-mono transition-colors">
-          </div>
-        </div>
-
-        <div class="flex items-center justify-end gap-2.5">
-          <button onclick="closeAdjustModal()" class="px-4 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
-            Cancelar
-          </button>
-          <button id="btnSaveAdjustTime" onclick="submitAdjustOutageTime()" class="px-5 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white shadow-lg shadow-amber-600/30 transition-all active:scale-95 flex items-center gap-2">
-            <span>Guardar Ajuste</span>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Modal 2: Probar Alerta en Telegram -->
-    <div id="testModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm hidden">
-      <div class="bg-slate-900 border border-slate-700/80 rounded-2xl max-w-md w-full p-6 shadow-2xl">
-        <div class="flex items-center gap-3 mb-4">
-          <div class="w-10 h-10 rounded-xl bg-sky-500/20 text-sky-400 border border-sky-500/30 flex items-center justify-center">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
-            </svg>
-          </div>
-          <div>
-            <h3 class="font-bold text-lg text-white">Probar Alerta en Telegram</h3>
-            <p class="text-xs text-slate-400">Ingresa la clave secreta para disparar la prueba</p>
-          </div>
-        </div>
-
-        <div class="mb-4">
-          <label class="block text-xs font-semibold text-slate-300 mb-1.5 font-mono">Clave Secreta (PING_SECRET_KEY):</label>
-          <input type="password" id="modalKeyInput" placeholder="Ingresa tu clave secreta" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-sky-500 font-mono transition-colors">
-        </div>
-
-        <div class="flex items-center justify-end gap-2.5">
-          <button onclick="closeTestModal()" class="px-4 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
-            Cancelar
-          </button>
-          <button id="btnSendTestAlert" onclick="submitTelegramTest()" class="px-5 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-lg shadow-sky-600/30 transition-all active:scale-95 flex items-center gap-2">
-            <span>Enviar Alerta</span>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- TARJETA PRINCIPAL: ESTADO GIGANTE (UP / DOWN / WAITING_ESP32) -->
-    <div class="mt-8">
-      <div id="mainStatusCard" class="relative overflow-hidden rounded-3xl p-6 sm:p-10 border transition-all duration-500 bg-cyber-900 border-slate-800 glow-waiting">
-        
-        <!-- Efecto de gradiente decorativo de fondo -->
-        <div id="statusBgGradient" class="absolute inset-0 bg-gradient-to-br from-amber-500/10 via-transparent to-transparent pointer-events-none"></div>
+    <!-- TARJETA PRINCIPAL DE ESTADO (HERO CARD) -->
+    <div class="mt-6">
+      <div id="mainStatusCard" class="relative overflow-hidden rounded-3xl p-6 sm:p-10 border transition-all duration-500 bg-cyber-900 border-amber-500/40 glow-waiting">
+        <div id="cardGradientOverlay" class="absolute inset-0 bg-gradient-to-br from-amber-500/15 via-transparent to-transparent pointer-events-none transition-opacity duration-500"></div>
 
         <div class="relative z-10 flex flex-col items-center text-center">
-          
-          <!-- Icono Central con Pulso -->
-          <div class="relative mb-6">
-            <div id="statusPulseRing" class="absolute inset-0 rounded-full bg-amber-500/20 animate-ping-slow"></div>
-            <div id="statusIconContainer" class="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-amber-500/10 border-2 border-amber-500/40 flex items-center justify-center text-amber-400 shadow-inner transition-colors duration-500">
-              <!-- SVG Rayo (UP) -->
+
+          <!-- Ícono Pulsante -->
+          <div class="relative mb-5">
+            <div id="pulseRing" class="absolute inset-0 rounded-full bg-amber-500/20 animate-ping-slow"></div>
+            <div id="statusIconContainer" class="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-amber-500/15 border-2 border-amber-500/50 flex items-center justify-center text-amber-400 shadow-inner transition-colors duration-500">
               <svg id="iconUp" class="w-12 h-12 sm:w-14 sm:h-14 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
               </svg>
-              <!-- SVG Alerta (DOWN) -->
               <svg id="iconDown" class="w-12 h-12 sm:w-14 sm:h-14 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
               </svg>
-              <!-- SVG Espera / Radar (WAITING_ESP32) -->
               <svg id="iconWaiting" class="w-12 h-12 sm:w-14 sm:h-14 block animate-spin-slow" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
               </svg>
             </div>
           </div>
 
-          <!-- Insignia de Estado -->
           <span id="statusBadge" class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-semibold tracking-wider uppercase mb-3 bg-amber-500/20 text-amber-300 border border-amber-500/30">
             <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
             Verificando ESP32 en Casa
           </span>
 
-          <!-- Título de Estado Gigante -->
           <h2 id="statusHeadline" class="text-3xl sm:text-5xl font-extrabold tracking-tight text-amber-300 mb-2 transition-all">
             VERIFICANDO ESTADO EN CASA
           </h2>
 
-          <!-- INDICADOR DE DURACIÓN CONTINUA DEL ESTADO -->
           <div id="currentStateDurationBadge" class="inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-slate-950/70 border border-amber-500/30 text-sm font-mono font-bold text-amber-300 mb-4 shadow-inner">
             <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
             <span id="currentStateDurationText">Verificando señal desde hace 0s</span>
           </div>
 
-          <!-- Subtexto descriptivo -->
-          <p id="statusSubtext" class="text-sm sm:text-base text-slate-300 max-w-lg mb-8">
+          <p id="statusSubtext" class="text-sm sm:text-base text-slate-300 max-w-lg mb-5">
             Verificando estado del ESP32 en casa... (Esperando señal)
           </p>
 
-          <!-- SECCIÓN DEL CRONÓMETRO Y BARRA DE PROGRESO -->
+          <!-- ESTIMADO DE RETORNO (visible solo en corte cuando hay historial) -->
+          <div id="estimatedRestoreBox" class="hidden w-full max-w-xl mb-5 px-4 py-3 rounded-2xl bg-rose-950/50 border border-rose-500/30 text-xs sm:text-sm text-rose-200 flex items-center justify-center gap-2">
+            <span>🔮</span>
+            <span id="estimatedRestoreText"></span>
+          </div>
+
+          <!-- CRONÓMETRO Y BARRA DE PROGRESO -->
           <div class="w-full max-w-xl bg-slate-900/90 rounded-2xl p-4 sm:p-5 border border-slate-800 shadow-xl">
-            <div class="flex items-center justify-between text-xs sm:text-sm mb-2">
+            <div class="flex items-center justify-between text-xs sm:text-sm mb-2 gap-2 flex-wrap">
               <span class="text-slate-400 flex items-center gap-1.5">
                 <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -281,7 +179,6 @@
               </span>
             </div>
 
-            <!-- Barra de Progreso de Gracia -->
             <div class="w-full bg-slate-800 rounded-full h-3 overflow-hidden p-0.5 border border-slate-700/50">
               <div id="graceProgressBar" class="h-full rounded-full bg-amber-500 transition-all duration-500 w-0"></div>
             </div>
@@ -296,10 +193,43 @@
       </div>
     </div>
 
-    <!-- TARJETAS DE MÉTRICAS -->
+    <!-- BARRA DE ACCIONES COMUNITARIAS (ALERTAS PUSH, TELEGRAM, WHATSAPP) -->
+    <div class="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <!-- Botón Web Push Nativo -->
+      <button id="btnTogglePush" onclick="toggleWebPush()" class="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-xs sm:text-sm font-semibold transition-all active:scale-95">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
+        </svg>
+        <span id="btnTogglePushText">Activar Alertas en este Teléfono</span>
+      </button>
+
+      <!-- Botón Compartir Estado en WhatsApp -->
+      <button onclick="shareOnWhatsApp()" class="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/35 text-emerald-300 text-xs sm:text-sm font-semibold transition-all active:scale-95">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/>
+        </svg>
+        <span>Compartir Estado por WhatsApp</span>
+      </button>
+
+      <!-- Botón Canal Público de Telegram (se enlaza si TELEGRAM_CHANNEL_URL está configurado) -->
+      <a id="btnTelegramChannel" href="#" target="_blank" rel="noopener" class="hidden flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-300 text-xs sm:text-sm font-semibold transition-all active:scale-95">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+        </svg>
+        <span>Unirme al Canal de Telegram</span>
+      </a>
+
+      <!-- Fallback si aún no configuran canal: Instalar App PWA -->
+      <button id="btnInstallPwaInfo" onclick="showInstallTip()" class="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 text-slate-300 text-xs sm:text-sm font-semibold transition-all active:scale-95">
+        <svg class="w-4 h-4 shrink-0 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+        </svg>
+        <span>Instalar en Pantalla de Inicio</span>
+      </button>
+    </div>
+
+    <!-- TARJETAS DE MÉTRICAS DE HOY -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-6">
-      
-      <!-- Card 1: % Disponibilidad Hoy -->
       <div class="bg-cyber-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col justify-between">
         <div class="flex items-center justify-between text-slate-400 mb-2">
           <span class="text-xs font-medium">% Disponibilidad Hoy</span>
@@ -313,7 +243,6 @@
         </div>
       </div>
 
-      <!-- Card 2: Tiempo Total sin Luz Hoy -->
       <div class="bg-cyber-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col justify-between">
         <div class="flex items-center justify-between text-slate-400 mb-2">
           <span class="text-xs font-medium">Tiempo Sin Luz Hoy</span>
@@ -327,7 +256,6 @@
         </div>
       </div>
 
-      <!-- Card 3: Cortes Registrados Hoy -->
       <div class="bg-cyber-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col justify-between">
         <div class="flex items-center justify-between text-slate-400 mb-2">
           <span class="text-xs font-medium">Cortes Hoy</span>
@@ -341,7 +269,6 @@
         </div>
       </div>
 
-      <!-- Card 4: Latidos Recibidos -->
       <div class="bg-cyber-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col justify-between">
         <div class="flex items-center justify-between text-slate-400 mb-2">
           <span class="text-xs font-medium">Latidos Recibidos</span>
@@ -354,37 +281,82 @@
           <div id="metricLastPingTime" class="text-[11px] text-slate-400 mt-0.5">Último: --:--:--</div>
         </div>
       </div>
-
     </div>
 
-    <!-- TARJETA DE KEEP-ALIVE EXTERNO (CRON-JOB / UPTIMEROBOT) -->
-    <div class="mt-6 bg-slate-900/80 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-      <div class="flex items-center gap-3">
-        <div class="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center shrink-0">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+    <!-- PATRONES Y ESTADÍSTICAS DE LOS ÚLTIMOS 7 DÍAS -->
+    <div class="mt-6 bg-cyber-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
+        <div>
+          <h3 class="font-bold text-white text-base flex items-center gap-2">
+            <svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"/>
+            </svg>
+            Patrones de Cortes — Últimos 7 Días
+          </h3>
+          <p class="text-xs text-slate-400 mt-0.5">Estadísticas reales calculadas con el historial del sector</p>
+        </div>
+        <span id="analyticsTotalBadge" class="text-xs font-mono text-slate-400">0 cortes analizados</span>
+      </div>
+
+      <!-- 3 Pills de Estadísticas Históricas -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+        <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3.5">
+          <div class="text-[11px] text-slate-400 uppercase tracking-wider">Duración Promedio</div>
+          <div id="statAvgDuration" class="text-lg font-bold font-mono text-amber-300 mt-1">Sin datos aún</div>
+        </div>
+        <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3.5">
+          <div class="text-[11px] text-slate-400 uppercase tracking-wider">Franja Más Afectada</div>
+          <div id="statPeakWindow" class="text-sm font-bold text-rose-300 mt-1.5">Sin datos aún</div>
+        </div>
+        <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3.5">
+          <div class="text-[11px] text-slate-400 uppercase tracking-wider">Sin Luz (Últimos 7 días)</div>
+          <div id="statTotal7d" class="text-lg font-bold font-mono text-white mt-1">0m</div>
+        </div>
+      </div>
+
+      <!-- Gráfico Visual de Barras 7 Días -->
+      <div id="weeklyChartContainer" class="grid grid-cols-7 gap-2 sm:gap-3 items-end h-40 pt-4 px-1">
+        <!-- Generado dinámicamente -->
+      </div>
+      <div class="flex items-center justify-center gap-5 text-[11px] text-slate-400 mt-4 pt-3 border-t border-slate-800/60">
+        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500/80"></span> Horas con luz</span>
+        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-rose-500"></span> Horas sin luz</span>
+      </div>
+    </div>
+
+    <!-- BLOQUE DE PATROCINIO LOCAL / ESPACIO COMERCIAL -->
+    <div id="sponsorBannerCard" class="mt-6 bg-gradient-to-r from-slate-900 via-slate-900 to-emerald-950/30 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div class="flex items-start gap-3">
+        <div class="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 flex items-center justify-center shrink-0 mt-0.5">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/>
           </svg>
         </div>
         <div>
-          <p class="font-semibold text-white">URL de Keep-Alive activo para evitar suspensión de Render:</p>
-          <p class="font-mono text-slate-400 break-all select-all text-[11px] mt-0.5">https://electricidad-cuji.onrender.com/api/health</p>
+          <p id="sponsorTitle" class="font-semibold text-white text-sm">Servicio comunitario gratuito para vecinos del sector</p>
+          <p id="sponsorSubtitle" class="text-xs text-slate-400 mt-0.5">¿Tienes un negocio local (UPS, inversores, internet, farmacia) o quieres tu propio monitor eléctrico privado?</p>
         </div>
       </div>
-      <div class="text-slate-400 text-[11px] sm:text-right shrink-0">
-        Configura Cron-job.org o UptimeRobot cada 10 min
-      </div>
+      <a id="sponsorCtaLink" href="#" target="_blank" rel="noopener" class="hidden shrink-0 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-all shadow-lg shadow-emerald-600/20">
+        Contactar
+      </a>
     </div>
 
     <!-- TABLA DE HISTORIAL DE INCIDENTES -->
     <div class="mt-6 bg-cyber-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
-      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-2 flex-wrap">
         <div class="flex items-center gap-2">
           <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
           </svg>
           <h3 class="font-bold text-white text-base">Historial de Incidentes y Eventos</h3>
         </div>
-        <span class="text-xs text-slate-400 font-mono" id="historyCounter">0 eventos</span>
+        <div class="flex items-center gap-3">
+          <span class="text-xs text-slate-400 font-mono" id="historyCounter">0 eventos</span>
+          <a href="/api/export-history?format=csv" class="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors">
+            ⬇ CSV
+          </a>
+        </div>
       </div>
 
       <div class="overflow-x-auto">
@@ -408,15 +380,111 @@
       </div>
     </div>
 
-    <!-- Footer informativo -->
-    <footer class="mt-10 text-center text-xs text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2 border-t border-slate-800/60 pt-6">
-      <p>Electricidad Cují • Monitoreo de Red Eléctrica IoT (Venezuela UTC-4)</p>
-      <p class="font-mono text-slate-400">Endpoint: <span class="text-emerald-400">/api/ping</span></p>
+    <!-- FOOTER LIMPIO CON ACCESO DISCRETO A ADMIN -->
+    <footer class="mt-10 text-center text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-slate-800/60 pt-6">
+      <p id="footerCopy">Electricidad Cují • Monitoreo de Red Eléctrica IoT (Venezuela UTC-4)</p>
+      <div class="flex items-center gap-4">
+        <span id="telemetryMiniBadge" class="hidden font-mono text-[11px] text-slate-500"></span>
+        <button onclick="openAdminModal()" class="inline-flex items-center gap-1.5 text-slate-500 hover:text-slate-300 transition-colors text-xs">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+          </svg>
+          <span>Admin</span>
+        </button>
+      </div>
     </footer>
 
   </div>
 
-  <!-- SCRIPT DE LÓGICA FRONTEND V2.1 -->
+  <!-- MODAL PANEL DE ADMINISTRACIÓN (OCULTO PARA VISITANTES) -->
+  <div id="adminModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm hidden overflow-y-auto">
+    <div class="bg-slate-900 border border-slate-700/80 rounded-2xl max-w-lg w-full p-6 shadow-2xl my-8">
+      <div class="flex items-center justify-between mb-5">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+            </svg>
+          </div>
+          <div>
+            <h3 class="font-bold text-lg text-white">Panel de Administración</h3>
+            <p class="text-xs text-slate-400">Herramientas protegidas con PING_SECRET_KEY</p>
+          </div>
+        </div>
+        <button onclick="closeAdminModal()" class="text-slate-400 hover:text-white p-1">✕</button>
+      </div>
+
+      <!-- Campo de Clave Secreta -->
+      <div class="mb-5">
+        <label class="block text-xs font-semibold text-slate-300 mb-1.5 font-mono">Clave Secreta (PING_SECRET_KEY):</label>
+        <input type="password" id="adminKeyInput" placeholder="Ingresa tu clave secreta" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-amber-500 font-mono">
+      </div>
+
+      <!-- Diagnóstico del Sistema -->
+      <div class="grid grid-cols-2 gap-2.5 mb-5 text-xs">
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+          <div class="text-slate-400">Base de Datos</div>
+          <div id="adminStorageMode" class="font-mono font-bold text-emerald-400 mt-0.5">--</div>
+        </div>
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+          <div class="text-slate-400">Suscriptores Push</div>
+          <div id="adminPushCount" class="font-mono font-bold text-indigo-300 mt-0.5">0</div>
+        </div>
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+          <div class="text-slate-400">Cola Telegram</div>
+          <div id="adminQueueCount" class="font-mono font-bold text-sky-300 mt-0.5">0 pendientes</div>
+        </div>
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+          <div class="text-slate-400">Telemetría ESP32</div>
+          <div id="adminTelemetry" class="font-mono font-bold text-slate-300 mt-0.5">Firmware v1</div>
+        </div>
+      </div>
+
+      <!-- Ajustar Hora de Corte -->
+      <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4 mb-4">
+        <label class="block text-xs font-semibold text-amber-300 mb-2">Ajustar Hora Exacta de Inicio de Corte</label>
+        <div class="flex gap-2">
+          <input type="text" id="adjustTimeInput" placeholder="Ej: 06:57 AM o 14:30" class="flex-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs font-mono focus:outline-none focus:border-amber-500">
+          <button id="btnSaveAdjustTime" onclick="submitAdjustOutageTime()" class="px-4 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition-all">
+            Guardar
+          </button>
+        </div>
+      </div>
+
+      <!-- Pruebas de Alertas -->
+      <div class="grid grid-cols-2 gap-2.5 mb-4">
+        <button id="btnSendTestAlert" onclick="submitTelegramTest()" class="px-3 py-2.5 rounded-xl bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-300 text-xs font-semibold transition-all">
+          ✈️ Probar Telegram
+        </button>
+        <button id="btnSendTestPush" onclick="submitPushTest()" class="px-3 py-2.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-xs font-semibold transition-all">
+          🔔 Probar Web Push
+        </button>
+      </div>
+
+      <!-- Respaldo e Importación de Historial -->
+      <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4 mb-4">
+        <div class="text-xs font-semibold text-slate-300 mb-2">Respaldo de Historial</div>
+        <div class="flex flex-wrap gap-2">
+          <a href="/api/export-history?format=json" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700">
+            ⬇ Exportar JSON
+          </a>
+          <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 text-xs font-medium border border-emerald-500/30">
+            ⬆ Importar JSON
+            <input type="file" id="importHistoryFile" accept=".json,application/json" class="hidden" onchange="handleImportHistory(event)">
+          </label>
+        </div>
+      </div>
+
+      <!-- Keep-Alive URL -->
+      <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-[11px]">
+        <div class="text-slate-400 mb-1">Keep-Alive URL (Cron-job.org / UptimeRobot cada 10 min):</div>
+        <code id="adminHealthUrl" class="text-emerald-400 break-all select-all"></code>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCRIPT FRONTEND V3.0 -->
   <script>
     let localElapsedSeconds = 0;
     let localStateDurationSeconds = 0;
@@ -424,12 +492,12 @@
     let currentStatus = 'WAITING_ESP32';
     let remainingBootSeconds = 90;
     let bootElapsedSeconds = 0;
-    let pollInterval = null;
-    let tickInterval = null;
     let lastPingFormatted = null;
     let lastPingTime = null;
+    let lastStatusData = null;
+    let isPushSubscribed = false;
+    let swRegistration = null;
 
-    // Toast helper
     function showToast(title, message, isError = false) {
       const toast = document.getElementById('toastNotification');
       const toastTitle = document.getElementById('toastTitle');
@@ -440,139 +508,20 @@
       toastMsg.textContent = message;
 
       if (isError) {
-        toast.className = 'fixed top-5 right-5 z-50 transform transition-all duration-300 translate-y-0 opacity-100 max-w-sm w-full bg-rose-950/90 border border-rose-600/50 rounded-xl shadow-2xl p-4 flex items-start gap-3 backdrop-blur-md';
+        toast.className = 'fixed top-5 right-5 z-50 transform transition-all duration-300 translate-y-0 opacity-100 max-w-sm w-full bg-rose-950/95 border border-rose-600/50 rounded-xl shadow-2xl p-4 flex items-start gap-3 backdrop-blur-md';
         toastIcon.innerHTML = `<svg class="w-5 h-5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>`;
       } else {
-        toast.className = 'fixed top-5 right-5 z-50 transform transition-all duration-300 translate-y-0 opacity-100 max-w-sm w-full bg-slate-900/90 border border-sky-500/50 rounded-xl shadow-2xl p-4 flex items-start gap-3 backdrop-blur-md';
+        toast.className = 'fixed top-5 right-5 z-50 transform transition-all duration-300 translate-y-0 opacity-100 max-w-sm w-full bg-slate-900/95 border border-sky-500/50 rounded-xl shadow-2xl p-4 flex items-start gap-3 backdrop-blur-md';
         toastIcon.innerHTML = `<svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>`;
       }
 
-      setTimeout(() => {
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
         toast.classList.replace('translate-y-0', 'translate-y-[-150%]');
         toast.classList.replace('opacity-100', 'opacity-0');
-      }, 4000);
+      }, 4200);
     }
 
-    // Modal de prueba de Telegram
-    function openTestModal() {
-      const modal = document.getElementById('testModal');
-      const input = document.getElementById('modalKeyInput');
-      const savedKey = localStorage.getItem('powerwatch_test_key') || '';
-      input.value = savedKey;
-      modal.classList.remove('hidden');
-      input.focus();
-    }
-
-    function closeTestModal() {
-      document.getElementById('testModal').classList.add('hidden');
-    }
-
-    async function submitTelegramTest() {
-      const input = document.getElementById('modalKeyInput');
-      const btn = document.getElementById('btnSendTestAlert');
-      const key = input.value.trim();
-
-      if (!key) {
-        showToast('Clave Requerida', 'Por favor ingresa la clave secreta', true);
-        input.focus();
-        return;
-      }
-
-      btn.disabled = true;
-      btn.innerHTML = `<svg class="w-4 h-4 animate-spin text-white" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg> <span>Enviando...</span>`;
-
-      try {
-        const res = await fetch('/api/test-telegram', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ key })
-        });
-
-        const data = await res.json();
-        if (res.ok && data.success) {
-          localStorage.setItem('powerwatch_test_key', key);
-          closeTestModal();
-          showToast('Alerta Enviada', 'El mensaje de prueba llegó a Telegram exitosamente');
-        } else {
-          showToast('Acceso Denegado', data.error || 'Clave incorrecta', true);
-        }
-      } catch (err) {
-        showToast('Error de Conexión', 'No se pudo conectar con el servidor', true);
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = `<span>Enviar Alerta</span>`;
-      }
-    }
-
-    // Modal de Ajuste Manual de Hora de Corte
-    function openAdjustModal() {
-      const modal = document.getElementById('adjustModal');
-      const keyInput = document.getElementById('adjustKeyInput');
-      const timeInput = document.getElementById('adjustTimeInput');
-      
-      const savedKey = localStorage.getItem('powerwatch_test_key') || '';
-      keyInput.value = savedKey;
-      
-      // Sugerencia de hora actual o ejemplo
-      if (!timeInput.value) {
-        timeInput.value = '06:57 AM';
-      }
-
-      modal.classList.remove('hidden');
-      timeInput.focus();
-    }
-
-    function closeAdjustModal() {
-      document.getElementById('adjustModal').classList.add('hidden');
-    }
-
-    async function submitAdjustOutageTime() {
-      const timeInput = document.getElementById('adjustTimeInput');
-      const keyInput = document.getElementById('adjustKeyInput');
-      const btn = document.getElementById('btnSaveAdjustTime');
-
-      const time = timeInput.value.trim();
-      const key = keyInput.value.trim();
-
-      if (!time) {
-        showToast('Hora Requerida', 'Por favor ingresa la hora del corte (ej: 06:57 AM)', true);
-        timeInput.focus();
-        return;
-      }
-      if (!key) {
-        showToast('Clave Requerida', 'Por favor ingresa la clave secreta', true);
-        keyInput.focus();
-        return;
-      }
-
-      btn.disabled = true;
-      btn.innerHTML = `<svg class="w-4 h-4 animate-spin text-white" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg> <span>Guardando...</span>`;
-
-      try {
-        const res = await fetch('/api/adjust-outage-time', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ key, time })
-        });
-
-        const data = await res.json();
-        if (res.ok && data.success) {
-          localStorage.setItem('powerwatch_test_key', key);
-          closeAdjustModal();
-          showToast('Hora Ajustada', data.message);
-          fetchStatus(true);
-        } else {
-          showToast('Error', data.error || 'No se pudo ajustar la hora', true);
-        }
-      } catch (err) {
-        showToast('Error de Red', 'Fallo al comunicarse con el servidor', true);
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = `<span>Guardar Ajuste</span>`;
-      }
-    }
-
-    // Formateador de duración local
     function formatDurationLocal(totalSeconds) {
       if (totalSeconds < 60) return `${Math.max(0, Math.floor(totalSeconds))} seg`;
       const hours = Math.floor(totalSeconds / 3600);
@@ -585,18 +534,376 @@
       return parts.join(' ');
     }
 
-    // Actualizar UI con datos recibidos de /api/status
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // =========================================================================
+    // PANEL DE ADMINISTRACIÓN
+    // =========================================================================
+    function openAdminModal() {
+      const modal = document.getElementById('adminModal');
+      const keyInput = document.getElementById('adminKeyInput');
+      keyInput.value = localStorage.getItem('powerwatch_test_key') || '';
+      document.getElementById('adminHealthUrl').textContent = `${window.location.origin}/api/health`;
+      modal.classList.remove('hidden');
+      if (!keyInput.value) keyInput.focus();
+    }
+
+    function closeAdminModal() {
+      document.getElementById('adminModal').classList.add('hidden');
+    }
+
+    function getAdminKey() {
+      const input = document.getElementById('adminKeyInput');
+      const key = input.value.trim();
+      if (!key) {
+        showToast('Clave Requerida', 'Ingresa tu PING_SECRET_KEY en el panel Admin', true);
+        input.focus();
+        return null;
+      }
+      localStorage.setItem('powerwatch_test_key', key);
+      return key;
+    }
+
+    async function submitTelegramTest() {
+      const key = getAdminKey();
+      if (!key) return;
+      const btn = document.getElementById('btnSendTestAlert');
+      btn.disabled = true;
+      btn.textContent = 'Enviando...';
+      try {
+        const res = await fetch('/api/test-telegram', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showToast('Telegram OK', data.message);
+        } else {
+          showToast('Error Telegram', data.error || 'Clave incorrecta', true);
+        }
+      } catch {
+        showToast('Error de Red', 'No se pudo conectar con el servidor', true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '✈️ Probar Telegram';
+      }
+    }
+
+    async function submitPushTest() {
+      const key = getAdminKey();
+      if (!key) return;
+      const btn = document.getElementById('btnSendTestPush');
+      btn.disabled = true;
+      btn.textContent = 'Enviando...';
+      try {
+        const res = await fetch('/api/test-push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showToast('Web Push OK', data.message);
+        } else {
+          showToast('Error Push', data.error || 'No se pudo enviar', true);
+        }
+      } catch {
+        showToast('Error de Red', 'No se pudo conectar con el servidor', true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🔔 Probar Web Push';
+      }
+    }
+
+    async function submitAdjustOutageTime() {
+      const key = getAdminKey();
+      if (!key) return;
+      const timeInput = document.getElementById('adjustTimeInput');
+      const time = timeInput.value.trim();
+      if (!time) {
+        showToast('Hora Requerida', 'Escribe la hora del corte (ej: 06:57 AM)', true);
+        timeInput.focus();
+        return;
+      }
+      const btn = document.getElementById('btnSaveAdjustTime');
+      btn.disabled = true;
+      btn.textContent = '...';
+      try {
+        const res = await fetch('/api/adjust-outage-time', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, time })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showToast('Hora Ajustada', data.message);
+          closeAdminModal();
+          fetchStatus(true);
+        } else {
+          showToast('Error', data.error || 'No se pudo ajustar', true);
+        }
+      } catch {
+        showToast('Error de Red', 'Fallo al comunicarse con el servidor', true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Guardar';
+      }
+    }
+
+    async function handleImportHistory(event) {
+      const file = event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+      const key = getAdminKey();
+      if (!key) return;
+
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const historyLogs = Array.isArray(parsed) ? parsed : parsed.historyLogs;
+        if (!Array.isArray(historyLogs)) {
+          showToast('Archivo Inválido', 'El JSON no contiene un arreglo historyLogs', true);
+          return;
+        }
+        const res = await fetch('/api/admin/import-history', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, historyLogs })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showToast('Importación Exitosa', data.message);
+          fetchStatus(false);
+        } else {
+          showToast('Error al Importar', data.error || 'Clave incorrecta', true);
+        }
+      } catch (err) {
+        showToast('Error de Lectura', 'No se pudo leer el archivo JSON', true);
+      }
+    }
+
+    // =========================================================================
+    // WEB PUSH NATIVO (ALERTAS AL CELULAR SIN TELEGRAM)
+    // =========================================================================
+    function urlBase64ToUint8Array(base64String) {
+      const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const rawData = window.atob(base64);
+      const outputArray = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+      return outputArray;
+    }
+
+    function updatePushButtonUI() {
+      const btn = document.getElementById('btnTogglePush');
+      const txt = document.getElementById('btnTogglePushText');
+      if (isPushSubscribed) {
+        btn.className = 'flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs sm:text-sm font-semibold transition-all active:scale-95';
+        txt.textContent = '✓ Alertas Activas en este Teléfono';
+      } else {
+        btn.className = 'flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-xs sm:text-sm font-semibold transition-all active:scale-95';
+        txt.textContent = 'Activar Alertas en este Teléfono';
+      }
+    }
+
+    async function initServiceWorkerAndPush() {
+      if (!('serviceWorker' in navigator)) return;
+      try {
+        swRegistration = await navigator.serviceWorker.register('/sw.js');
+        if ('PushManager' in window) {
+          const existing = await swRegistration.pushManager.getSubscription();
+          isPushSubscribed = Boolean(existing);
+          updatePushButtonUI();
+        }
+      } catch (err) {
+        console.log('SW/Push init error:', err);
+      }
+    }
+
+    async function toggleWebPush() {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+        showToast('No Soportado', 'En iPhone primero agrega esta web a la Pantalla de Inicio (Compartir → Agregar a inicio).', true);
+        return;
+      }
+
+      try {
+        if (!swRegistration) {
+          swRegistration = await navigator.serviceWorker.ready;
+        }
+
+        const existing = await swRegistration.pushManager.getSubscription();
+        if (existing) {
+          await fetch('/api/push/unsubscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint: existing.endpoint })
+          });
+          await existing.unsubscribe();
+          isPushSubscribed = false;
+          updatePushButtonUI();
+          showToast('Alertas Desactivadas', 'Ya no recibirás notificaciones Push en este dispositivo.');
+          return;
+        }
+
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+          showToast('Permiso Denegado', 'Debes permitir notificaciones en tu navegador para recibir alertas.', true);
+          return;
+        }
+
+        const keyRes = await fetch('/api/push/public-key');
+        const keyData = await keyRes.json();
+        if (!keyData.enabled || !keyData.publicKey) {
+          showToast('No Disponible', 'El servidor aún no tiene Push habilitado.', true);
+          return;
+        }
+
+        const subscription = await swRegistration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey)
+        });
+
+        const subRes = await fetch('/api/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(subscription)
+        });
+        const subData = await subRes.json();
+        if (subRes.ok && subData.success) {
+          isPushSubscribed = true;
+          updatePushButtonUI();
+          showToast('¡Alertas Activadas!', 'Te avisaremos directo en este teléfono cuando se vaya o vuelva la luz.');
+        } else {
+          showToast('Error', subData.error || 'No se pudo activar', true);
+        }
+      } catch (err) {
+        console.error(err);
+        showToast('Error Push', 'No se pudieron activar las notificaciones en este navegador.', true);
+      }
+    }
+
+    // =========================================================================
+    // COMPARTIR POR WHATSAPP E INSTALACIÓN PWA
+    // =========================================================================
+    function shareOnWhatsApp() {
+      const sector = (lastStatusData && lastStatusData.config && lastStatusData.config.sectorName) || 'El Cují';
+      const url = window.location.origin;
+      let text = '';
+
+      if (currentStatus === 'DOWN') {
+        const dur = formatDurationLocal(localStateDurationSeconds);
+        const est = lastStatusData?.analytics?.estimatedRestoreFormatted
+          ? `\n🔮 Retorno estimado: ~${lastStatusData.analytics.estimatedRestoreFormatted}`
+          : '';
+        text = `🚨 *Sin luz en ${sector}* desde hace *${dur}* (CORPOELEC).${est}\n\nVer estado en vivo:\n${url}`;
+      } else if (currentStatus === 'UP') {
+        const dur = formatDurationLocal(localStateDurationSeconds);
+        text = `⚡ *Servicio eléctrico ACTIVO en ${sector}* (con luz desde hace ${dur}).\n\nVer monitor en vivo:\n${url}`;
+      } else {
+        text = `📡 Verificando el servicio eléctrico en ${sector} en vivo:\n${url}`;
+      }
+
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+    }
+
+    function showInstallTip() {
+      showToast('Instalar como App', 'En Android (Chrome): menú ⋮ → "Instalar app". En iPhone (Safari): Compartir → "Agregar a inicio".');
+    }
+
+    // =========================================================================
+    // ACTUALIZACIÓN DE LA INTERFAZ
+    // =========================================================================
+    function renderWeeklyChart(dailyStats) {
+      const container = document.getElementById('weeklyChartContainer');
+      if (!Array.isArray(dailyStats) || dailyStats.length === 0) return;
+
+      container.innerHTML = dailyStats.map(day => {
+        const downPct = Math.min(100, Math.max(0, Number(((day.downtimeSeconds / 86400) * 100).toFixed(1))));
+        const upPct = Math.max(0, 100 - downPct);
+        const tooltip = `${day.label}: ${day.downtimeFormatted} sin luz (${day.outagesCount} corte${day.outagesCount === 1 ? '' : 's'})`;
+
+        return `
+          <div class="flex flex-col items-center h-full justify-end group" title="${tooltip}">
+            <div class="text-[10px] font-mono mb-1.5 ${day.downtimeSeconds > 0 ? 'text-rose-300 font-semibold' : 'text-emerald-400/80'}">
+              ${day.downtimeSeconds > 0 ? day.downtimeFormatted : '100%'}
+            </div>
+            <div class="w-full max-w-[34px] h-28 bg-slate-800/80 rounded-lg overflow-hidden flex flex-col justify-end border border-slate-700/50 transition-transform group-hover:scale-105">
+              <div style="height: ${upPct}%" class="w-full bg-emerald-500/75 transition-all duration-500"></div>
+              <div style="height: ${downPct}%" class="w-full bg-rose-500 transition-all duration-500"></div>
+            </div>
+            <div class="text-[10px] sm:text-[11px] text-slate-400 font-mono mt-2 truncate">${day.label}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function applyPublicConfig(config) {
+      if (!config) return;
+      if (config.siteTitle) {
+        document.getElementById('siteTitleEl').textContent = config.siteTitle;
+        document.getElementById('footerCopy').textContent = `${config.siteTitle} • Monitoreo de Red Eléctrica IoT (Venezuela UTC-4)`;
+      }
+      if (config.sectorName) {
+        document.getElementById('sectorNameEl').textContent = config.sectorName;
+      }
+
+      // Canal público de Telegram
+      const tgBtn = document.getElementById('btnTelegramChannel');
+      const pwaBtn = document.getElementById('btnInstallPwaInfo');
+      if (config.telegramChannelUrl) {
+        tgBtn.href = config.telegramChannelUrl;
+        tgBtn.classList.remove('hidden');
+        pwaBtn.classList.add('hidden');
+      } else {
+        tgBtn.classList.add('hidden');
+        pwaBtn.classList.remove('hidden');
+      }
+
+      // Bloque de Patrocinio / Contacto comercial
+      const sponsorTitle = document.getElementById('sponsorTitle');
+      const sponsorSubtitle = document.getElementById('sponsorSubtitle');
+      const sponsorCta = document.getElementById('sponsorCtaLink');
+
+      if (config.sponsor && config.sponsor.name) {
+        sponsorTitle.textContent = `Auspiciado por ${config.sponsor.name}`;
+        sponsorSubtitle.textContent = config.sponsor.text || 'Aliado local que hace posible mantener este servicio gratuito 24/7.';
+        if (config.sponsor.url) {
+          sponsorCta.href = config.sponsor.url;
+          sponsorCta.textContent = config.sponsor.cta || 'Visitar';
+          sponsorCta.classList.remove('hidden');
+        }
+      } else if (config.contactWhatsapp) {
+        sponsorTitle.textContent = `¿Tienes un negocio en ${config.sectorName || 'la zona'}?`;
+        sponsorSubtitle.textContent = 'Anuncia tu negocio aquí o solicita tu propio monitor eléctrico privado para tu local, cava o casa.';
+        sponsorCta.href = `https://wa.me/${config.contactWhatsapp}?text=${encodeURIComponent('Hola, me interesa información sobre patrocinio o un monitor eléctrico privado.')}`;
+        sponsorCta.textContent = 'Escribir por WhatsApp';
+        sponsorCta.classList.remove('hidden');
+      }
+    }
+
     function updateDashboardUI(data) {
+      lastStatusData = data;
       currentStatus = data.status;
       gracePeriod = data.gracePeriodSeconds || 180;
-      remainingBootSeconds = data.remainingBootSeconds || 0;
-      bootElapsedSeconds = data.bootElapsedSeconds || 0;
-      localElapsedSeconds = data.elapsedSeconds !== null ? data.elapsedSeconds : null;
+      localElapsedSeconds = data.elapsedSeconds;
       localStateDurationSeconds = data.currentStateDurationSeconds || 0;
+      remainingBootSeconds = data.remainingBootSeconds !== undefined ? data.remainingBootSeconds : 90;
+      bootElapsedSeconds = data.bootElapsedSeconds || 0;
+      lastPingFormatted = data.lastPingFormatted;
+      lastPingTime = data.lastPingTime;
+
+      applyPublicConfig(data.config);
 
       const card = document.getElementById('mainStatusCard');
-      const gradient = document.getElementById('statusBgGradient');
-      const pulseRing = document.getElementById('statusPulseRing');
+      const gradient = document.getElementById('cardGradientOverlay');
+      const pulseRing = document.getElementById('pulseRing');
       const iconContainer = document.getElementById('statusIconContainer');
       const iconUp = document.getElementById('iconUp');
       const iconDown = document.getElementById('iconDown');
@@ -605,29 +912,29 @@
       const headline = document.getElementById('statusHeadline');
       const subtext = document.getElementById('statusSubtext');
       const durationBadge = document.getElementById('currentStateDurationBadge');
-      const durationText = document.getElementById('currentStateDurationText');
-      const graceLimitText = document.getElementById('graceLimitText');
       const graceStartText = document.getElementById('graceStartText');
+      const graceLimitText = document.getElementById('graceLimitText');
+      const estBox = document.getElementById('estimatedRestoreBox');
+      const estText = document.getElementById('estimatedRestoreText');
 
-      if (data.status === 'UP') {
-        // MODO SERVICIO ACTIVO (Verde Esmeralda)
+      if (currentStatus === 'UP') {
         card.className = 'relative overflow-hidden rounded-3xl p-6 sm:p-10 border transition-all duration-500 bg-cyber-900 border-emerald-500/40 glow-up';
-        gradient.className = 'absolute inset-0 bg-gradient-to-br from-emerald-500/10 via-transparent to-transparent pointer-events-none';
+        gradient.className = 'absolute inset-0 bg-gradient-to-br from-emerald-500/15 via-transparent to-transparent pointer-events-none';
         pulseRing.className = 'absolute inset-0 rounded-full bg-emerald-500/20 animate-ping-slow';
-        iconContainer.className = 'relative w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-emerald-500/10 border-2 border-emerald-500/40 flex items-center justify-center text-emerald-400 shadow-inner transition-colors duration-500';
+        iconContainer.className = 'relative w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-emerald-500/15 border-2 border-emerald-500/50 flex items-center justify-center text-emerald-400 shadow-inner transition-colors duration-500';
         iconUp.classList.remove('hidden');
         iconDown.classList.add('hidden');
         iconWaiting.classList.add('hidden');
         statusBadge.className = 'inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-semibold tracking-wider uppercase mb-3 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
-        statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span> Servicio Eléctrico Normal`;
+        statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Suministro Estable`;
         headline.textContent = 'SERVICIO ELÉCTRICO ACTIVO';
         headline.className = 'text-3xl sm:text-5xl font-extrabold tracking-tight text-white mb-2 transition-all';
         durationBadge.className = 'inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-slate-950/70 border border-emerald-500/30 text-sm font-mono font-bold text-emerald-300 mb-4 shadow-inner';
         subtext.textContent = 'El ESP32 está recibiendo corriente por parte de CORPOELEC y transmitiendo sus pings con éxito.';
-        graceStartText.textContent = '0s (Ping)';
-        graceLimitText.textContent = `Límite: ${gracePeriod}s (Alerta Telegram)`;
-      } else if (data.status === 'DOWN') {
-        // MODO CORTE ELÉCTRICO DETECTADO (Rojo Rubí Alerta)
+        graceStartText.textContent = '0s (Ping recibido)';
+        graceLimitText.textContent = `Límite: ${gracePeriod}s (Alerta)`;
+        estBox.classList.add('hidden');
+      } else if (currentStatus === 'DOWN') {
         card.className = 'relative overflow-hidden rounded-3xl p-6 sm:p-10 border transition-all duration-500 bg-cyber-900 border-rose-500/50 glow-down';
         gradient.className = 'absolute inset-0 bg-gradient-to-br from-rose-500/15 via-transparent to-transparent pointer-events-none';
         pulseRing.className = 'absolute inset-0 rounded-full bg-rose-500/30 animate-ping-slow';
@@ -640,11 +947,22 @@
         headline.textContent = 'CORTE ELÉCTRICO DETECTADO';
         headline.className = 'text-3xl sm:text-5xl font-extrabold tracking-tight text-rose-400 mb-2 transition-all';
         durationBadge.className = 'inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-slate-950/70 border border-rose-500/40 text-sm font-mono font-bold text-rose-400 mb-4 shadow-inner';
-        subtext.innerHTML = `El ESP32 no está recibiendo corriente por parte de CORPOELEC. Duración estimada del corte: <span class="font-mono font-bold text-white">${data.currentOutageDurationFormatted || 'En curso'}</span>. Notificación enviada a Telegram.`;
+        subtext.innerHTML = `El ESP32 no está recibiendo corriente por parte de CORPOELEC. Duración estimada del corte: <span class="font-mono font-bold text-white">${data.currentOutageDurationFormatted || 'En curso'}</span>.`;
         graceStartText.textContent = 'Apagón Activo';
         graceLimitText.textContent = 'Esperando retorno de luz';
+
+        // Mostrar estimado de retorno si hay historial
+        if (data.analytics && data.analytics.estimatedRestoreFormatted) {
+          estBox.classList.remove('hidden');
+          if (data.analytics.estimatedOverdue) {
+            estText.innerHTML = `Este corte ya superó la duración promedio habitual (<strong class="text-white">${data.analytics.avgOutageFormatted}</strong>).`;
+          } else {
+            estText.innerHTML = `Retorno estimado: <strong class="text-white">~${data.analytics.estimatedRestoreFormatted}</strong> <span class="text-rose-300/80">(faltan aprox. ${data.analytics.estimatedRemainingFormatted}, basado en ${data.analytics.estimationSampleSize} cortes previos)</span>`;
+          }
+        } else {
+          estBox.classList.add('hidden');
+        }
       } else {
-        // MODO WAITING_ESP32 (Ámbar / Amarillo de Verificación Anti-Falsos Positivos)
         card.className = 'relative overflow-hidden rounded-3xl p-6 sm:p-10 border transition-all duration-500 bg-cyber-900 border-amber-500/50 glow-waiting';
         gradient.className = 'absolute inset-0 bg-gradient-to-br from-amber-500/15 via-transparent to-transparent pointer-events-none';
         pulseRing.className = 'absolute inset-0 rounded-full bg-amber-500/20 animate-ping-slow';
@@ -660,33 +978,57 @@
         subtext.textContent = 'Verificando estado del ESP32 en casa... (Esperando señal)';
         graceStartText.textContent = '0s (Arranque)';
         graceLimitText.textContent = `Límite: ${data.bootGracePeriodSeconds || 90}s (Confirmar Corte)`;
+        estBox.classList.add('hidden');
       }
 
-      // Guardar información del último ping
-      lastPingFormatted = data.lastPingFormatted;
-      lastPingTime = data.lastPingTime;
-
-      // Actualizar Métricas de tarjetas
+      // Métricas de hoy
       document.getElementById('metricUptimePercentage').textContent = data.uptimePercentage || '100.0%';
       document.getElementById('metricTotalDowntime').textContent = data.totalDowntimeToday || '0 seg';
       document.getElementById('metricOutagesToday').textContent = data.outagesToday !== undefined ? data.outagesToday : 0;
       document.getElementById('metricOutageSub').textContent = data.outagesToday === 0 ? 'Sin interrupciones' : (data.outagesToday === 1 ? '1 interrupción registrada' : `${data.outagesToday} cortes registrados`);
       document.getElementById('metricPingsToday').textContent = data.pingsToday !== undefined ? data.pingsToday.toLocaleString() : 0;
-      
+
       let cardLastPing = 'En espera';
       if (data.lastPingFormatted && data.lastPingFormatted !== 'Sin registro') {
         cardLastPing = data.lastPingFormatted.includes(',') ? data.lastPingFormatted.split(',')[1].trim() : data.lastPingFormatted;
       }
       document.getElementById('metricLastPingTime').textContent = `Último: ${cardLastPing}`;
 
-      // Renderizar Historial
-      renderHistory(data.historyLogs);
+      // Analítica histórica y gráfico 7 días
+      if (data.analytics) {
+        const a = data.analytics;
+        document.getElementById('analyticsTotalBadge').textContent = `${a.totalRecordedOutages} corte${a.totalRecordedOutages === 1 ? '' : 's'} analizado${a.totalRecordedOutages === 1 ? '' : 's'}`;
+        document.getElementById('statAvgDuration').textContent = a.avgOutageFormatted || 'Sin datos aún';
+        document.getElementById('statPeakWindow').textContent = a.peakOutageWindow
+          ? `${a.peakOutageWindow.label} (${a.peakOutageWindow.percentage}%)`
+          : 'Sin datos aún';
+        document.getElementById('statTotal7d').textContent = a.totalDowntime7dFormatted || '0m';
+        renderWeeklyChart(a.dailyStats);
+      }
 
-      // Actualizar cronómetros y barras
+      // Actualizar info del panel Admin y telemetría discreta
+      document.getElementById('adminStorageMode').textContent = data.storageMode === 'postgresql' ? 'PostgreSQL ✓' : 'state.json (Local)';
+      document.getElementById('adminPushCount').textContent = `${data.pushSubscriberCount || 0} dispositivos`;
+      document.getElementById('adminQueueCount').textContent = `${data.pendingTelegramCount || 0} pendientes`;
+
+      if (data.deviceTelemetry) {
+        const t = data.deviceTelemetry;
+        const parts = [];
+        if (t.rssi !== null && t.rssi !== undefined) parts.push(`WiFi ${t.rssi} dBm`);
+        if (t.voltage !== null && t.voltage !== undefined) parts.push(`${t.voltage.toFixed(0)}V`);
+        if (t.uptimeSeconds !== null && t.uptimeSeconds !== undefined) parts.push(`Up ${formatDurationLocal(t.uptimeSeconds)}`);
+        document.getElementById('adminTelemetry').textContent = parts.join(' · ') || 'Activa';
+        if (parts.length > 0) {
+          const mini = document.getElementById('telemetryMiniBadge');
+          mini.textContent = parts.slice(0, 2).join(' · ');
+          mini.classList.remove('hidden');
+        }
+      }
+
+      renderHistory(data.historyLogs);
       updateDisplays();
     }
 
-    // Actualizar visualizaciones de cronómetros
     function updateDisplays() {
       const elapsedLabel = document.getElementById('elapsedLabelText');
       const display = document.getElementById('elapsedDisplay');
@@ -698,8 +1040,9 @@
         lastTimeOnly = lastPingFormatted.includes(',') ? lastPingFormatted.split(',')[1].trim() : lastPingFormatted;
       }
 
+      if (elapsedLabel) elapsedLabel.textContent = 'Último latido recibido:';
+
       if (currentStatus === 'UP') {
-        if (elapsedLabel) elapsedLabel.textContent = 'Último latido recibido:';
         durationText.textContent = `Con luz desde hace ${formatDurationLocal(localStateDurationSeconds)}`;
         display.textContent = lastTimeOnly ? `${lastTimeOnly} (hace ${localElapsedSeconds || 0}s)` : `hace ${localElapsedSeconds || 0}s`;
         const percentage = Math.min(100, Math.round(((localElapsedSeconds || 0) / gracePeriod) * 100));
@@ -707,19 +1050,14 @@
         bar.className = (localElapsedSeconds >= 120) ? 'h-full rounded-full bg-rose-500 transition-all duration-300' : ((localElapsedSeconds >= 60) ? 'h-full rounded-full bg-amber-500 transition-all duration-300' : 'h-full rounded-full bg-emerald-500 transition-all duration-300');
         display.className = (localElapsedSeconds >= 120) ? 'font-mono font-bold text-rose-400 text-sm sm:text-base' : ((localElapsedSeconds >= 60) ? 'font-mono font-bold text-amber-400 text-sm sm:text-base' : 'font-mono font-bold text-emerald-400 text-sm sm:text-base');
       } else if (currentStatus === 'DOWN') {
-        if (elapsedLabel) elapsedLabel.textContent = 'Último latido recibido:';
         durationText.textContent = `Sin luz desde hace ${formatDurationLocal(localStateDurationSeconds)}`;
-        if (lastTimeOnly) {
-          display.textContent = `${lastTimeOnly} (hace ${formatDurationLocal(localElapsedSeconds || localStateDurationSeconds)})`;
-        } else {
-          display.textContent = `Sin registro previo`;
-        }
+        display.textContent = lastTimeOnly
+          ? `${lastTimeOnly} (hace ${formatDurationLocal(localElapsedSeconds || localStateDurationSeconds)})`
+          : 'Sin registro previo';
         display.className = 'font-mono font-bold text-rose-400 text-sm sm:text-base';
         bar.style.width = '100%';
         bar.className = 'h-full rounded-full bg-rose-500 transition-all duration-300';
       } else {
-        // WAITING_ESP32
-        if (elapsedLabel) elapsedLabel.textContent = 'Último latido recibido:';
         durationText.textContent = `Evaluando señal... Faltan ${Math.max(0, remainingBootSeconds)}s antes de declarar corte`;
         display.textContent = `Verificando (${bootElapsedSeconds}s / 90s)`;
         display.className = 'font-mono font-bold text-amber-400 text-sm sm:text-base';
@@ -729,12 +1067,9 @@
       }
     }
 
-    // Cronómetro local
     function localTick() {
       localStateDurationSeconds++;
-      if (localElapsedSeconds !== null) {
-        localElapsedSeconds++;
-      }
+      if (localElapsedSeconds !== null) localElapsedSeconds++;
       if (currentStatus === 'WAITING_ESP32') {
         bootElapsedSeconds++;
         remainingBootSeconds = Math.max(0, 90 - bootElapsedSeconds);
@@ -742,54 +1077,45 @@
       updateDisplays();
     }
 
-    // Renderizar tabla de historial
     function renderHistory(logs) {
       const tbody = document.getElementById('historyTableBody');
       const counter = document.getElementById('historyCounter');
 
       if (!logs || logs.length === 0) {
         counter.textContent = '0 eventos';
-        tbody.innerHTML = `
-          <tr>
-            <td colspan="4" class="py-8 text-center text-slate-500">
-              No hay incidentes registrados aún. El suministro eléctrico se encuentra estable.
-            </td>
-          </tr>
-        `;
+        tbody.innerHTML = `<tr><td colspan="4" class="py-8 text-center text-slate-500">No hay incidentes registrados aún. El suministro eléctrico se encuentra estable.</td></tr>`;
         return;
       }
 
       counter.textContent = `${logs.length} evento${logs.length > 1 ? 's' : ''}`;
 
       tbody.innerHTML = logs.map(item => {
-        const timeDisplay = item.timestampFormatted || (new Date(item.timestamp).toLocaleString('es-VE', { timeZone: 'America/Caracas' }));
+        const timeDisplay = escapeHtml(item.timestampFormatted || new Date(item.timestamp).toLocaleString('es-VE', { timeZone: 'America/Caracas' }));
         const telegramBadge = item.telegramSent === true
           ? `<div class="text-[11px] text-sky-400/80 mt-0.5 font-mono">✓ Notificado en Telegram</div>`
           : (item.telegramSent === false
-              ? `<div class="text-[11px] text-amber-400 mt-0.5 font-mono">⚠ Telegram pendiente/error: ${item.telegramError || 'Reintentando...'}</div>`
+              ? `<div class="text-[11px] text-amber-400 mt-0.5 font-mono">⚠ Telegram pendiente/error: ${escapeHtml(item.telegramError || 'Reintentando...')}</div>`
               : '');
 
         if (item.type === 'OUTAGE_START') {
+          const isFalseAlarm = Boolean(item.falseAlarmInternet);
           return `
-            <tr class="hover:bg-slate-800/40 transition-colors">
+            <tr class="hover:bg-slate-800/40 transition-colors ${isFalseAlarm ? 'opacity-65' : ''}">
               <td class="py-3 px-4 whitespace-nowrap">
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                  <span class="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse"></span>
-                  Corte Eléctrico
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${isFalseAlarm ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'}">
+                  <span class="w-1.5 h-1.5 rounded-full ${isFalseAlarm ? 'bg-amber-400' : 'bg-rose-400 animate-pulse'}"></span>
+                  ${isFalseAlarm ? 'Caída Internet' : 'Corte Eléctrico'}
                 </span>
               </td>
-              <td class="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">
-                ${timeDisplay}
-              </td>
+              <td class="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">${timeDisplay}</td>
               <td class="py-3 px-4 text-slate-300">
-                ${item.message || 'Sin señal de latido del ESP32'}
+                ${escapeHtml(item.message || 'Sin señal de latido del ESP32')}
                 ${telegramBadge}
               </td>
               <td class="py-3 px-4 text-right whitespace-nowrap">
-                <span class="text-rose-400 font-mono font-semibold">APAGÓN</span>
+                <span class="${isFalseAlarm ? 'text-amber-400' : 'text-rose-400'} font-mono font-semibold">${isFalseAlarm ? 'CORREGIDO' : 'APAGÓN'}</span>
               </td>
-            </tr>
-          `;
+            </tr>`;
         } else if (item.type === 'POWER_RESTORED') {
           return `
             <tr class="hover:bg-slate-800/40 transition-colors">
@@ -799,18 +1125,33 @@
                   Restablecido
                 </span>
               </td>
-              <td class="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">
-                ${timeDisplay}
-              </td>
+              <td class="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">${timeDisplay}</td>
               <td class="py-3 px-4 text-emerald-400 font-medium">
-                Duración del corte: <span class="font-mono font-bold">${item.durationFormatted || 'N/A'}</span>
+                Duración del corte: <span class="font-mono font-bold">${escapeHtml(item.durationFormatted || 'N/A')}</span>
                 ${telegramBadge}
               </td>
               <td class="py-3 px-4 text-right whitespace-nowrap">
                 <span class="text-emerald-400 font-mono font-semibold">NORMAL</span>
               </td>
-            </tr>
-          `;
+            </tr>`;
+        } else if (item.type === 'INTERNET_RESTORED') {
+          return `
+            <tr class="hover:bg-slate-800/40 transition-colors">
+              <td class="py-3 px-4 whitespace-nowrap">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                  <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
+                  Internet OK
+                </span>
+              </td>
+              <td class="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">${timeDisplay}</td>
+              <td class="py-3 px-4 text-cyan-300">
+                ${escapeHtml(item.message)}
+                ${telegramBadge}
+              </td>
+              <td class="py-3 px-4 text-right whitespace-nowrap">
+                <span class="text-cyan-400 font-mono font-semibold">SIN CORTE</span>
+              </td>
+            </tr>`;
         } else {
           return `
             <tr class="hover:bg-slate-800/40 transition-colors">
@@ -819,66 +1160,50 @@
                   Sistema
                 </span>
               </td>
-              <td class="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">
-                ${timeDisplay}
-              </td>
-              <td class="py-3 px-4 text-slate-400">
-                ${item.message || 'Evento del sistema'}
-              </td>
+              <td class="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">${timeDisplay}</td>
+              <td class="py-3 px-4 text-slate-400">${escapeHtml(item.message || 'Evento del sistema')}</td>
               <td class="py-3 px-4 text-right whitespace-nowrap">
                 <span class="text-slate-400 font-mono">INFO</span>
               </td>
-            </tr>
-          `;
+            </tr>`;
         }
       }).join('');
     }
 
-    // Consulta a /api/status con manejo de desconexión móvil
     async function fetchStatus(isManual = false) {
       const banner = document.getElementById('reconnectingBanner');
       const badge = document.getElementById('connectionStatusBadge');
 
       try {
         const res = await fetch('/api/status', { cache: 'no-store' });
-        if (!res.ok) throw new Error('Respuesta no válida del servidor');
+        if (!res.ok) throw new Error('Respuesta no válida');
         const data = await res.json();
-        
+
         banner.classList.add('hidden');
         badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>Sincronizado</span>`;
         updateDashboardUI(data);
 
-        if (isManual) {
-          showToast('Actualizado', 'Datos sincronizados con el servidor');
-        }
+        if (isManual) showToast('Actualizado', 'Datos sincronizados con el servidor');
       } catch (err) {
-        console.warn('Fallo de conexión con /api/status:', err);
         banner.classList.remove('hidden');
         badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span><span class="text-amber-300">Reconectando...</span>`;
       }
     }
 
-    // Actualización inmediata al desbloquear el teléfono o volver a la pestaña
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        fetchStatus(true);
-      }
+      if (document.visibilityState === 'visible') fetchStatus(false);
     });
-    window.addEventListener('focus', () => {
-      fetchStatus(true);
-    });
+    window.addEventListener('focus', () => fetchStatus(false));
 
-    // Registrar Service Worker para PWA
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(err => {
-        console.log('SW registration error:', err);
-      });
+    // Abrir modal Admin automáticamente si la URL termina en /admin o #admin
+    if (window.location.pathname === '/admin' || window.location.hash === '#admin') {
+      setTimeout(openAdminModal, 400);
     }
 
-    // Iniciar temporizadores
+    initServiceWorkerAndPush();
     fetchStatus();
-    pollInterval = setInterval(fetchStatus, 2000); // Polling cada 2 segundos
-    tickInterval = setInterval(localTick, 1000);   // Ticker local cada 1 segundo
+    setInterval(fetchStatus, 3000);
+    setInterval(localTick, 1000);
   </script>
 </body>
 </html>
