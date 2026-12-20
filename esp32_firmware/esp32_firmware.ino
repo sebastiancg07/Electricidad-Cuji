@@ -25,7 +25,8 @@ const char* WIFI_PASSWORD   = "madretierraparirasfelicidad";
 const char* SERVER_BASE_URL = "https://electricidad-cuji.onrender.com";
 const char* PING_SECRET_KEY = "madretierraparirasfelicidad";
 
-const unsigned long PING_INTERVAL_MS = 60000;
+// Intervalo de ping: 30 segundos (al cargar este firmware, puedes bajar GRACE_PERIOD_SECONDS en Render a 100s)
+const unsigned long PING_INTERVAL_MS = 30000;
 const int LED_PIN = 2;
 
 unsigned long lastPingMillis = 0;

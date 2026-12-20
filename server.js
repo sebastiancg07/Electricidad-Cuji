@@ -252,26 +252,20 @@ async function flushStateToPostgres() {
   }
 }
 
-function persistState(immediateDb = false) {
+// Guardar estado: siempre en state.json local; solo escribir a PostgreSQL en eventos importantes
+// para permitir que Neon Free entre en scale-to-zero y no consuma horas innecesariamente.
+function persistState(syncToDb = true) {
   persistStateLocal();
-  if (!dbPool) return;
+  if (!syncToDb || !dbPool) return;
 
-  if (immediateDb) {
-    if (dbPersistTimer) {
-      clearTimeout(dbPersistTimer);
-      dbPersistTimer = null;
-    }
+  // Agrupar escrituras muy cercanas (ej. addHistoryEvent + updateHistoryTelegramStatus)
+  if (dbPersistTimer) {
+    clearTimeout(dbPersistTimer);
+  }
+  dbPersistTimer = setTimeout(() => {
+    dbPersistTimer = null;
     flushStateToPostgres().catch(() => {});
-    return;
-  }
-
-  // Agrupar escrituras frecuentes (como pings cada 60s) para no sobrecargar la BD
-  if (!dbPersistTimer) {
-    dbPersistTimer = setTimeout(() => {
-      dbPersistTimer = null;
-      flushStateToPostgres().catch(() => {});
-    }, 1500);
-  }
+  }, 1200);
 }
 
 function setupWebPush() {
@@ -1263,11 +1257,11 @@ app.get('/api/ping', async (req, res) => {
     }
   }
 
-  // Actualizar métricas generales
+  // Actualizar métricas generales (ping rutinario: solo memoria y disco local para no despertar a Neon cada 30-60s)
   state.status = 'UP';
   state.lastPingTime = now;
   state.pingsToday++;
-  persistState();
+  persistState(false);
 
   return res.status(200).json({
     status: 'ok',
