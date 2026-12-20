@@ -189,7 +189,8 @@ let state = {
   pendingTelegramQueue: [],
   deviceTelemetry: null, // { uptimeSeconds, resetReason, rssi, voltage, updatedAt }
   pushSubscriptions: [], // Suscripciones Web Push PWA
-  vapidKeys: null // { publicKey, privateKey } si se autogeneran
+  vapidKeys: null, // { publicKey, privateKey } si se autogeneran
+  lastWeeklyReportDate: null // YYYY-MM-DD del último resumen semanal enviado
 };
 
 let dbPool = null;
@@ -216,6 +217,7 @@ function applyLoadedState(saved) {
     deviceTelemetry: saved.deviceTelemetry || null,
     pushSubscriptions: Array.isArray(saved.pushSubscriptions) ? saved.pushSubscriptions : [],
     vapidKeys: saved.vapidKeys || null,
+    lastWeeklyReportDate: saved.lastWeeklyReportDate || null,
     outageStartTime: hadPreviousOutage ? saved.outageStartTime : null,
     wasDownBeforeRestart: hadPreviousOutage,
     currentDay: today,
@@ -757,48 +759,77 @@ function computeAnalytics(now) {
   }
 
   const DAY_NAMES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const MONTH_NAMES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
   const todayStr = getVenezuelaDayString(now);
   const todayStartMs = getStartOfDayVenezuela(todayStr);
-  const dailyStats = [];
 
-  for (let offset = 6; offset >= 0; offset--) {
-    const dayStart = todayStartMs - (offset * 24 * 60 * 60 * 1000);
-    const dayEnd = offset === 0 ? now : (dayStart + 24 * 60 * 60 * 1000);
-    const totalDaySeconds = Math.max(1, Math.floor((dayEnd - dayStart) / 1000));
+  function buildDayBuckets(numDays) {
+    const bucketsArr = [];
+    for (let offset = numDays - 1; offset >= 0; offset--) {
+      const dayStart = todayStartMs - (offset * 24 * 60 * 60 * 1000);
+      const dayEnd = offset === 0 ? now : (dayStart + 24 * 60 * 60 * 1000);
+      const totalDaySeconds = Math.max(1, Math.floor((dayEnd - dayStart) / 1000));
 
-    let downtimeSec = 0;
-    let outagesCount = 0;
-    for (const iv of intervals) {
-      const overlapStart = Math.max(dayStart, iv.start);
-      const overlapEnd = Math.min(dayEnd, iv.end);
-      if (overlapEnd > overlapStart) {
-        downtimeSec += Math.floor((overlapEnd - overlapStart) / 1000);
+      let downtimeSec = 0;
+      let outagesCount = 0;
+      for (const iv of intervals) {
+        const overlapStart = Math.max(dayStart, iv.start);
+        const overlapEnd = Math.min(dayEnd, iv.end);
+        if (overlapEnd > overlapStart) {
+          downtimeSec += Math.floor((overlapEnd - overlapStart) / 1000);
+        }
+        if (iv.start >= dayStart && iv.start < dayEnd) {
+          outagesCount++;
+        }
       }
-      if (iv.start >= dayStart && iv.start < dayEnd) {
-        outagesCount++;
-      }
+
+      downtimeSec = Math.min(totalDaySeconds, downtimeSec);
+      const veDate = new Date(dayStart + VE_OFFSET_MS);
+      const dayNum = String(veDate.getUTCDate()).padStart(2, '0');
+      const weekdayShort = DAY_NAMES[veDate.getUTCDay()];
+      const monthShort = MONTH_NAMES[veDate.getUTCMonth()];
+      const dayLabel = offset === 0 ? 'Hoy' : `${weekdayShort} ${dayNum}`;
+      const uptimePct = Math.max(0, Math.min(100, ((totalDaySeconds - downtimeSec) / totalDaySeconds) * 100));
+
+      let severity = 'none';
+      if (downtimeSec >= 5 * 3600) severity = 'severe';
+      else if (downtimeSec >= 3 * 3600) severity = 'high';
+      else if (downtimeSec >= 3600) severity = 'medium';
+      else if (downtimeSec > 0) severity = 'low';
+
+      bucketsArr.push({
+        date: getVenezuelaDayString(dayStart),
+        dayNum,
+        weekdayShort,
+        monthShort,
+        label: dayLabel,
+        fullLabel: `${weekdayShort} ${dayNum} ${monthShort}`,
+        outagesCount,
+        downtimeSeconds: downtimeSec,
+        downtimeHours: Number((downtimeSec / 3600).toFixed(1)),
+        downtimeFormatted: downtimeSec > 0 ? formatDurationShort(downtimeSec) : '0m',
+        uptimePercentage: Number(uptimePct.toFixed(1)),
+        severity
+      });
     }
-
-    downtimeSec = Math.min(totalDaySeconds, downtimeSec);
-    const veDate = new Date(dayStart + VE_OFFSET_MS);
-    const dayLabel = offset === 0
-      ? 'Hoy'
-      : `${DAY_NAMES[veDate.getUTCDay()]} ${String(veDate.getUTCDate()).padStart(2, '0')}`;
-
-    const uptimePct = Math.max(0, Math.min(100, ((totalDaySeconds - downtimeSec) / totalDaySeconds) * 100));
-
-    dailyStats.push({
-      date: getVenezuelaDayString(dayStart),
-      label: dayLabel,
-      outagesCount,
-      downtimeSeconds: downtimeSec,
-      downtimeHours: Number((downtimeSec / 3600).toFixed(1)),
-      downtimeFormatted: downtimeSec > 0 ? formatDurationShort(downtimeSec) : '0m',
-      uptimePercentage: Number(uptimePct.toFixed(1))
-    });
+    return bucketsArr;
   }
 
+  const monthlyStats = buildDayBuckets(30);
+  const dailyStats = monthlyStats.slice(-7);
+  const prevWeekStats = monthlyStats.slice(-14, -7);
+
   const totalDowntime7dSeconds = dailyStats.reduce((sum, d) => sum + d.downtimeSeconds, 0);
+  const totalOutages7d = dailyStats.reduce((sum, d) => sum + d.outagesCount, 0);
+  const prevWeekDowntimeSeconds = prevWeekStats.reduce((sum, d) => sum + d.downtimeSeconds, 0);
+  const weeklyDeltaPercent = prevWeekDowntimeSeconds > 0
+    ? Math.round(((totalDowntime7dSeconds - prevWeekDowntimeSeconds) / prevWeekDowntimeSeconds) * 100)
+    : null;
+
+  const worstDay7d = [...dailyStats].sort((a, b) => b.downtimeSeconds - a.downtimeSeconds)[0] || null;
+  const totalDowntime30dSeconds = monthlyStats.reduce((sum, d) => sum + d.downtimeSeconds, 0);
+  const cleanDays30d = monthlyStats.filter(d => d.downtimeSeconds === 0).length;
+  const worstDay30d = [...monthlyStats].sort((a, b) => b.downtimeSeconds - a.downtimeSeconds)[0] || null;
 
   return {
     totalRecordedOutages: completedOutages.length,
@@ -813,9 +844,71 @@ function computeAnalytics(now) {
     peakOutageWindow,
     totalDowntime7dSeconds,
     totalDowntime7dFormatted: formatDurationShort(totalDowntime7dSeconds),
-    dailyStats
+    totalDowntime30dSeconds,
+    totalDowntime30dFormatted: formatDurationShort(totalDowntime30dSeconds),
+    cleanDays30d,
+    worstDay30d: worstDay30d && worstDay30d.downtimeSeconds > 0 ? worstDay30d : null,
+    weeklySummary: {
+      outagesThisWeek: totalOutages7d,
+      downtimeThisWeekSeconds: totalDowntime7dSeconds,
+      downtimeThisWeekFormatted: formatDurationShort(totalDowntime7dSeconds),
+      downtimePrevWeekSeconds: prevWeekDowntimeSeconds,
+      downtimePrevWeekFormatted: formatDurationShort(prevWeekDowntimeSeconds),
+      deltaPercent: weeklyDeltaPercent,
+      worstDay: worstDay7d && worstDay7d.downtimeSeconds > 0 ? worstDay7d : null
+    },
+    dailyStats,
+    monthlyStats
   };
 }
+
+function buildWeeklyReportMessage(analytics, now = Date.now()) {
+  const ws = analytics.weeklySummary || {};
+  let trendLine = 'Sin semana previa para comparar';
+  if (ws.deltaPercent !== null && ws.deltaPercent !== undefined) {
+    if (ws.deltaPercent > 0) trendLine = `📈 +${ws.deltaPercent}% más horas sin luz que la semana anterior`;
+    else if (ws.deltaPercent < 0) trendLine = `📉 ${Math.abs(ws.deltaPercent)}% menos horas sin luz que la semana anterior`;
+    else trendLine = '➖ Igual a la semana anterior';
+  }
+
+  const worstLine = ws.worstDay
+    ? `${ws.worstDay.fullLabel} (${ws.worstDay.downtimeFormatted})`
+    : 'Ninguno (semana 100% estable)';
+
+  const peakLine = analytics.peakOutageWindow
+    ? `${analytics.peakOutageWindow.label} (${analytics.peakOutageWindow.percentage}%)`
+    : 'Sin datos suficientes';
+
+  return `📊 <b>RESUMEN SEMANAL — ${PUBLIC_CONFIG.sectorName.toUpperCase()}</b> 📊
+━━━━━━━━━━━━━━━━━━━━━━━━
+⚡ <b>Cortes últimos 7 días:</b> ${ws.outagesThisWeek || 0}
+⏱️ <b>Total sin luz (7d):</b> ${ws.downtimeThisWeekFormatted || '0m'}
+📉 <b>Tendencia:</b> ${trendLine}
+📅 <b>Día más afectado:</b> ${worstLine}
+🕒 <b>Franja más común:</b> ${peakLine}
+📆 <b>Últimos 30 días:</b> ${analytics.cleanDays30d || 0} días sin cortes (${analytics.totalDowntime30dFormatted || '0m'} sin luz)
+━━━━━━━━━━━━━━━━━━━━━━━━
+📅 <i>Reporte generado el ${formatDateTime(now)}</i>`;
+}
+
+// Programador de Resumen Semanal automático (Domingos a las 8:00 p. m. hora Venezuela)
+setInterval(async () => {
+  if (!storageReady) return;
+  const now = Date.now();
+  const veDate = new Date(now + VE_OFFSET_MS);
+  const dayOfWeek = veDate.getUTCDay(); // 0 = Domingo
+  const hourVe = veDate.getUTCHours();
+  const todayStr = getVenezuelaDayString(now);
+
+  if (dayOfWeek === 0 && hourVe >= 20 && state.lastWeeklyReportDate !== todayStr) {
+    state.lastWeeklyReportDate = todayStr;
+    persistState(true);
+    const analytics = computeAnalytics(now);
+    const reportMsg = buildWeeklyReportMessage(analytics, now);
+    console.log(`📊 [RESUMEN SEMANAL] Enviando reporte automático del domingo (${todayStr})...`);
+    deliverTelegramAlert(reportMsg).catch(console.error);
+  }
+}, 60000);
 
 // =========================================================================
 // WATCHDOG INTERNO: Evaluación cada 5 segundos
@@ -939,7 +1032,7 @@ setInterval(async () => {
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     alive: true,
-    version: '3.0.0',
+    version: '3.1.0',
     storageMode,
     serverTime: Date.now(),
     serverTimeFormatted: formatDateTime(Date.now()),
@@ -1210,7 +1303,7 @@ app.get('/api/status', (req, res) => {
   const analytics = computeAnalytics(now);
 
   res.json({
-    version: '3.0.0',
+    version: '3.1.0',
     status: state.status,
     storageMode,
     config: PUBLIC_CONFIG,
@@ -1453,6 +1546,26 @@ app.post('/api/test-push', async (req, res) => {
     message: `Push enviado a ${result.sent} dispositivo(s) (fallidos: ${result.failed}).`,
     ...result
   });
+});
+
+app.post('/api/admin/send-weekly-report', async (req, res) => {
+  const { key } = req.body || {};
+  if (!key || key !== PING_SECRET_KEY) {
+    return res.status(401).json({ success: false, error: 'Clave no autorizada o incorrecta' });
+  }
+
+  const now = Date.now();
+  const analytics = computeAnalytics(now);
+  const reportMsg = buildWeeklyReportMessage(analytics, now);
+  const result = await sendTelegramMessage(appendSponsorFooter(reportMsg), { maxRetries: 2 });
+
+  if (result.success) {
+    state.lastWeeklyReportDate = getVenezuelaDayString(now);
+    persistState(true);
+    return res.json({ success: true, message: 'Resumen semanal enviado con éxito a Telegram' });
+  } else {
+    return res.status(500).json({ success: false, error: result.error || 'No se pudo enviar el resumen semanal' });
+  }
 });
 
 app.post('/api/admin/import-history', (req, res) => {

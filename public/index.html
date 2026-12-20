@@ -98,7 +98,7 @@
         <div>
           <div class="flex items-center gap-2">
             <h1 id="siteTitleEl" class="text-xl sm:text-2xl font-bold tracking-tight text-white">Electricidad Cují</h1>
-            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-emerald-400 border border-slate-700/60 font-mono">v3.0</span>
+            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-emerald-400 border border-slate-700/60 font-mono">v3.1</span>
           </div>
           <p class="text-xs sm:text-sm text-slate-400">Monitoreo en vivo • <span id="sectorNameEl">El Cují</span> (CORPOELEC)</p>
         </div>
@@ -324,6 +324,45 @@
       </div>
     </div>
 
+    <!-- CALENDARIO MENSUAL (MAPA DE CALOR DE ÚLTIMOS 30 DÍAS) -->
+    <div class="mt-6 bg-cyber-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+        <div>
+          <h3 class="font-bold text-white text-base flex items-center gap-2">
+            <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+            </svg>
+            Calendario de Cortes — Últimos 30 Días
+          </h3>
+          <p class="text-xs text-slate-400 mt-0.5">Toca cualquier día para ver el detalle exacto de cortes y horas sin luz</p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span id="calendarCleanDaysBadge" class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">0 días sin cortes</span>
+          <span id="calendarTotal30dBadge" class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 border border-slate-700">Total 30d: 0m</span>
+        </div>
+      </div>
+
+      <!-- Cuadrícula de 30 días -->
+      <div id="monthlyCalendarGrid" class="grid grid-cols-5 sm:grid-cols-10 gap-2">
+        <!-- Generado dinámicamente -->
+      </div>
+
+      <!-- Barra de detalle del día seleccionado -->
+      <div id="calendarDayDetail" class="mt-4 px-4 py-3 rounded-xl bg-slate-950/75 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <span id="calendarDetailTitle" class="font-semibold text-white">Selecciona un día del calendario</span>
+        <span id="calendarDetailStats" class="font-mono text-slate-400">Toca un cuadrito para inspeccionar</span>
+      </div>
+
+      <!-- Leyenda del semáforo -->
+      <div class="flex items-center justify-center flex-wrap gap-3 sm:gap-5 text-[11px] text-slate-400 mt-4 pt-3 border-t border-slate-800/60">
+        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-emerald-500/25 border border-emerald-500/50"></span> Sin cortes</span>
+        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-amber-500/25 border border-amber-500/50"></span> &lt; 1h</span>
+        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-orange-500/30 border border-orange-500/55"></span> 1h - 3h</span>
+        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-rose-500/30 border border-rose-500/55"></span> 3h - 5h</span>
+        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-rose-600/55 border border-rose-400/80"></span> 5h+</span>
+      </div>
+    </div>
+
     <!-- BLOQUE DE PATROCINIO LOCAL / ESPACIO COMERCIAL -->
     <div id="sponsorBannerCard" class="mt-6 bg-gradient-to-r from-slate-900 via-slate-900 to-emerald-950/30 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
       <div class="flex items-start gap-3">
@@ -453,12 +492,17 @@
       </div>
 
       <!-- Pruebas de Alertas -->
-      <div class="grid grid-cols-2 gap-2.5 mb-4">
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
         <button id="btnSendTestAlert" onclick="submitTelegramTest()" class="px-3 py-2.5 rounded-xl bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-300 text-xs font-semibold transition-all">
           ✈️ Probar Telegram
         </button>
         <button id="btnSendTestPush" onclick="submitPushTest()" class="px-3 py-2.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-xs font-semibold transition-all">
           🔔 Probar Web Push
+        </button>
+      </div>
+      <div class="mb-4">
+        <button id="btnSendWeeklyReport" onclick="submitWeeklyReport()" class="w-full px-3 py-2.5 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/35 text-emerald-300 text-xs font-semibold transition-all">
+          📊 Enviar Resumen Semanal a Telegram ahora
         </button>
       </div>
 
@@ -497,6 +541,8 @@
     let lastStatusData = null;
     let isPushSubscribed = false;
     let swRegistration = null;
+    let selectedCalendarDate = null;
+    let cachedMonthlyStats = [];
 
     function showToast(title, message, isError = false) {
       const toast = document.getElementById('toastNotification');
@@ -619,6 +665,32 @@
       } finally {
         btn.disabled = false;
         btn.textContent = '🔔 Probar Web Push';
+      }
+    }
+
+    async function submitWeeklyReport() {
+      const key = getAdminKey();
+      if (!key) return;
+      const btn = document.getElementById('btnSendWeeklyReport');
+      btn.disabled = true;
+      btn.textContent = 'Enviando resumen...';
+      try {
+        const res = await fetch('/api/admin/send-weekly-report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showToast('Resumen Enviado', data.message);
+        } else {
+          showToast('Error', data.error || 'No se pudo enviar', true);
+        }
+      } catch {
+        showToast('Error de Red', 'No se pudo conectar con el servidor', true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '📊 Enviar Resumen Semanal a Telegram ahora';
       }
     }
 
@@ -820,6 +892,70 @@
     // =========================================================================
     // ACTUALIZACIÓN DE LA INTERFAZ
     // =========================================================================
+    function selectCalendarDay(dateStr) {
+      selectedCalendarDate = dateStr;
+      const day = cachedMonthlyStats.find(d => d.date === dateStr);
+      if (!day) return;
+
+      document.getElementById('calendarDetailTitle').textContent =
+        day.label === 'Hoy' ? `Hoy (${day.fullLabel})` : day.fullLabel;
+
+      const statsEl = document.getElementById('calendarDetailStats');
+      if (day.downtimeSeconds === 0) {
+        statsEl.className = 'font-mono text-emerald-400 font-semibold';
+        statsEl.textContent = '100% con servicio eléctrico · 0 cortes';
+      } else {
+        statsEl.className = 'font-mono text-rose-300 font-semibold';
+        statsEl.textContent = `${day.downtimeFormatted} sin luz · ${day.outagesCount} corte${day.outagesCount === 1 ? '' : 's'} · ${day.uptimePercentage}% disponibilidad`;
+      }
+
+      // Resaltar celda activa
+      document.querySelectorAll('[data-cal-date]').forEach(el => {
+        if (el.getAttribute('data-cal-date') === dateStr) {
+          el.classList.add('ring-2', 'ring-white', 'scale-105');
+        } else {
+          el.classList.remove('ring-2', 'ring-white', 'scale-105');
+        }
+      });
+    }
+
+    function renderMonthlyCalendar(monthlyStats) {
+      const grid = document.getElementById('monthlyCalendarGrid');
+      if (!Array.isArray(monthlyStats) || monthlyStats.length === 0) return;
+
+      cachedMonthlyStats = monthlyStats;
+
+      const severityClasses = {
+        none: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25',
+        low: 'bg-amber-500/20 border-amber-500/40 text-amber-200 hover:bg-amber-500/30',
+        medium: 'bg-orange-500/25 border-orange-500/45 text-orange-200 hover:bg-orange-500/35',
+        high: 'bg-rose-500/25 border-rose-500/45 text-rose-200 hover:bg-rose-500/35',
+        severe: 'bg-rose-600/45 border-rose-400/75 text-white hover:bg-rose-600/60'
+      };
+
+      grid.innerHTML = monthlyStats.map(day => {
+        const cls = severityClasses[day.severity] || severityClasses.none;
+        const subText = day.downtimeSeconds > 0 ? `${day.downtimeHours}h` : '✓';
+        const isSelected = selectedCalendarDate === day.date;
+        const ring = isSelected ? 'ring-2 ring-white scale-105' : '';
+        return `
+          <button type="button" data-cal-date="${day.date}" onclick="selectCalendarDay('${day.date}')"
+            class="rounded-xl border p-2 flex flex-col items-center justify-center transition-all cursor-pointer ${cls} ${ring}"
+            title="${day.fullLabel}: ${day.downtimeFormatted} sin luz">
+            <span class="text-[10px] opacity-70 uppercase leading-none">${day.monthShort}</span>
+            <span class="text-sm font-bold font-mono leading-tight mt-0.5">${day.dayNum}</span>
+            <span class="text-[10px] font-mono opacity-90 leading-none mt-1">${subText}</span>
+          </button>
+        `;
+      }).join('');
+
+      // Seleccionar por defecto el último día (Hoy) si no hay selección previa
+      const defaultDate = selectedCalendarDate && monthlyStats.some(d => d.date === selectedCalendarDate)
+        ? selectedCalendarDate
+        : monthlyStats[monthlyStats.length - 1].date;
+      selectCalendarDay(defaultDate);
+    }
+
     function renderWeeklyChart(dailyStats) {
       const container = document.getElementById('weeklyChartContainer');
       if (!Array.isArray(dailyStats) || dailyStats.length === 0) return;
@@ -1004,6 +1140,12 @@
           : 'Sin datos aún';
         document.getElementById('statTotal7d').textContent = a.totalDowntime7dFormatted || '0m';
         renderWeeklyChart(a.dailyStats);
+
+        if (a.monthlyStats) {
+          document.getElementById('calendarCleanDaysBadge').textContent = `${a.cleanDays30d || 0} de 30 días sin cortes`;
+          document.getElementById('calendarTotal30dBadge').textContent = `Total 30d: ${a.totalDowntime30dFormatted || '0m'}`;
+          renderMonthlyCalendar(a.monthlyStats);
+        }
       }
 
       // Actualizar info del panel Admin y telemetría discreta
