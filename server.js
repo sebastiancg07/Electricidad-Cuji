@@ -20,7 +20,8 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const PING_SECRET_KEY = process.env.PING_SECRET_KEY || 'clave_secreta_por_defecto';
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
+const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
+const TELEGRAM_CHANNEL_ID = process.env.TELEGRAM_CHANNEL_ID || '';
 const DATABASE_URL = process.env.DATABASE_URL || '';
 
 // Configuración comunitaria y de monetización (editable desde variables de entorno en Render)
@@ -29,6 +30,7 @@ const PUBLIC_CONFIG = {
   sectorId: process.env.SECTOR_ID || 'el-cuji',
   sectorName: process.env.SECTOR_NAME || 'El Cují',
   telegramChannelUrl: process.env.TELEGRAM_CHANNEL_URL || '',
+  whatsappChannelUrl: process.env.WHATSAPP_CHANNEL_URL || '',
   contactWhatsapp: (process.env.CONTACT_WHATSAPP || '').replace(/[^0-9]/g, ''),
   sponsor: {
     name: process.env.SPONSOR_NAME || '',
@@ -404,26 +406,22 @@ function updateHistoryTelegramStatus(eventId, telegramSent, telegramError = null
   }
 }
 
-async function sendTelegramMessage(htmlContent, options = {}) {
+function getTelegramTargets() {
+  const raw = [TELEGRAM_CHAT_ID, TELEGRAM_CHANNEL_ID]
+    .filter(Boolean)
+    .join(',')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  return [...new Set(raw)];
+}
+
+async function sendTelegramToTarget(targetChatId, htmlContent, options = {}) {
   const {
     maxRetries = 5,
     baseDelayMs = 2000,
     timeoutMs = 15000
   } = options;
-
-  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
-    const errMsg = 'Credenciales de Telegram no configuradas';
-    console.warn('⚠️ Telegram no configurado (TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID ausentes)');
-    state.lastTelegramStatus = {
-      success: false,
-      timestamp: Date.now(),
-      timestampFormatted: formatDateTime(Date.now()),
-      attempts: 0,
-      error: errMsg
-    };
-    persistState();
-    return { success: false, retryable: false, attempts: 0, error: errMsg };
-  }
 
   const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
   let lastError = 'Error desconocido';
@@ -437,7 +435,7 @@ async function sendTelegramMessage(htmlContent, options = {}) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          chat_id: TELEGRAM_CHAT_ID,
+          chat_id: targetChatId,
           text: htmlContent,
           parse_mode: 'HTML',
           disable_web_page_preview: true
@@ -456,17 +454,8 @@ async function sendTelegramMessage(htmlContent, options = {}) {
       }
 
       if (response.ok && data && data.ok) {
-        const now = Date.now();
-        state.lastTelegramStatus = {
-          success: true,
-          timestamp: now,
-          timestampFormatted: formatDateTime(now),
-          attempts: attempt,
-          error: null
-        };
-        persistState();
-        console.log(`✅ [TELEGRAM] Mensaje enviado con éxito (intento ${attempt}/${maxRetries})`);
-        return { success: true, attempts: attempt };
+        console.log(`✅ [TELEGRAM -> ${targetChatId}] Enviado con éxito (intento ${attempt}/${maxRetries})`);
+        return { success: true, attempts: attempt, target: targetChatId };
       }
 
       const apiDesc = (data && data.description) ? data.description : `HTTP ${response.status}: ${rawText.slice(0, 120)}`;
@@ -474,7 +463,7 @@ async function sendTelegramMessage(htmlContent, options = {}) {
 
       if (response.status === 429) {
         const retryAfterSec = (data && data.parameters && data.parameters.retry_after) ? data.parameters.retry_after : 5;
-        console.warn(`⏳ [TELEGRAM] Rate limit 429 (intento ${attempt}/${maxRetries}). Esperando ${retryAfterSec + 1}s...`);
+        console.warn(`⏳ [TELEGRAM -> ${targetChatId}] Rate limit 429 (intento ${attempt}/${maxRetries}). Esperando ${retryAfterSec + 1}s...`);
         if (attempt < maxRetries) {
           await sleep((retryAfterSec + 1) * 1000);
           continue;
@@ -483,26 +472,17 @@ async function sendTelegramMessage(htmlContent, options = {}) {
       }
 
       if (response.status >= 400 && response.status < 500) {
-        console.error(`❌ [TELEGRAM] Error permanente (${response.status}): ${apiDesc}`);
-        const now = Date.now();
-        state.lastTelegramStatus = {
-          success: false,
-          timestamp: now,
-          timestampFormatted: formatDateTime(now),
-          attempts: attempt,
-          error: apiDesc
-        };
-        persistState();
-        return { success: false, retryable: false, attempts: attempt, error: apiDesc };
+        console.error(`❌ [TELEGRAM -> ${targetChatId}] Error permanente (${response.status}): ${apiDesc}`);
+        return { success: false, retryable: false, attempts: attempt, error: `${targetChatId}: ${apiDesc}`, target: targetChatId };
       }
 
-      console.warn(`⚠️ [TELEGRAM] Error temporal (intento ${attempt}/${maxRetries}): ${apiDesc}`);
+      console.warn(`⚠️ [TELEGRAM -> ${targetChatId}] Error temporal (intento ${attempt}/${maxRetries}): ${apiDesc}`);
     } catch (error) {
       clearTimeout(timer);
       lastError = error.name === 'AbortError'
         ? `Timeout tras ${Math.round(timeoutMs / 1000)}s conectando con api.telegram.org`
         : `${error.message}${error.cause && error.cause.code ? ` (${error.cause.code})` : ''}`;
-      console.warn(`⚠️ [TELEGRAM] Error de red (intento ${attempt}/${maxRetries}): ${lastError}`);
+      console.warn(`⚠️ [TELEGRAM -> ${targetChatId}] Error de red (intento ${attempt}/${maxRetries}): ${lastError}`);
     }
 
     if (attempt < maxRetries) {
@@ -511,17 +491,55 @@ async function sendTelegramMessage(htmlContent, options = {}) {
     }
   }
 
+  console.error(`❌ [TELEGRAM -> ${targetChatId}] Falló tras ${maxRetries} intentos: ${lastError}`);
+  return { success: false, retryable: true, attempts: maxRetries, error: `${targetChatId}: ${lastError}`, target: targetChatId };
+}
+
+async function sendTelegramMessage(htmlContent, options = {}) {
+  const targets = getTelegramTargets();
+
+  if (!TELEGRAM_BOT_TOKEN || targets.length === 0) {
+    const errMsg = 'Credenciales de Telegram no configuradas';
+    console.warn('⚠️ Telegram no configurado (TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID/TELEGRAM_CHANNEL_ID ausentes)');
+    state.lastTelegramStatus = {
+      success: false,
+      timestamp: Date.now(),
+      timestampFormatted: formatDateTime(Date.now()),
+      attempts: 0,
+      error: errMsg
+    };
+    persistState();
+    return { success: false, retryable: false, attempts: 0, error: errMsg };
+  }
+
+  const results = await Promise.all(targets.map(t => sendTelegramToTarget(t, htmlContent, options)));
+  const allOk = results.every(r => r.success);
+  const anyOk = results.some(r => r.success);
+  const anyRetryable = results.some(r => !r.success && r.retryable);
+  const errors = results.filter(r => !r.success).map(r => r.error).join(' | ');
+  const totalAttempts = Math.max(...results.map(r => r.attempts || 0));
+
   const now = Date.now();
   state.lastTelegramStatus = {
-    success: false,
+    success: allOk,
     timestamp: now,
     timestampFormatted: formatDateTime(now),
-    attempts: maxRetries,
-    error: lastError
+    attempts: totalAttempts,
+    targetsCount: targets.length,
+    error: errors || null
   };
   persistState();
-  console.error(`❌ [TELEGRAM] Falló tras ${maxRetries} intentos: ${lastError}`);
-  return { success: false, retryable: true, attempts: maxRetries, error: lastError };
+
+  if (allOk) {
+    return { success: true, attempts: totalAttempts, targetsCount: targets.length };
+  }
+  return {
+    success: anyOk && !anyRetryable,
+    partialSuccess: anyOk && !allOk,
+    retryable: anyRetryable,
+    attempts: totalAttempts,
+    error: errors
+  };
 }
 
 async function deliverTelegramAlert(htmlContent, historyEventId = null) {
